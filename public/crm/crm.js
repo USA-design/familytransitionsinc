@@ -515,7 +515,7 @@
       h("ol", {},
         h("li", {}, "In Google Cloud (console.cloud.google.com), create a project named ", code("FTI CRM"), " and turn on the ", h("b", {}, "Google Search Console API"), " and the ", h("b", {}, "Google Analytics Data API"), "."),
         h("li", {}, "Under IAM & Admin → Service Accounts, create one named ", code("fti-crm-search"), " (no roles needed). Open it → Keys → Add key → JSON. A key file downloads."),
-        h("li", {}, "In AWS Secrets Manager (N. Virginia), open ", code("fti-crm-dev/google"), " → Retrieve secret value → Edit → Plaintext, and paste the whole key file. Then delete the downloaded file."),
+        h("li", {}, "In AWS Secrets Manager (" + ({ "us-east-1": "N. Virginia", "us-east-2": "Ohio" }[cfg.region] || cfg.region || "your CRM region") + "), open ", code("fti-crm-dev/google"), " → Retrieve secret value → Edit → Plaintext, and paste the whole key file. Then delete the downloaded file."),
         h("li", {}, "In Search Console for ", code(w.site), ": Settings → Users and permissions → Add user → the service account's email (ends in .iam.gserviceaccount.com), ", h("b", {}, "Restricted"), "."),
         h("li", {}, "In Google Analytics (property ", code(w.property), "): Admin → Property access management → + → the same email, role ", h("b", {}, "Viewer"), "."),
         h("li", {}, "Refresh this page.")));
