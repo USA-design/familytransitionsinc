@@ -33,6 +33,9 @@ Parameters:
   ReviewUrlPetersburg:
     Type: String
     Default: ""
+  Ga4PropertyId:
+    Type: String
+    Default: "368599167"
   SearchConsoleSite:
     Type: String
     Default: "sc-domain:familytransitionsinc.com"
@@ -72,6 +75,7 @@ Globals:
         USER_POOL_ID: !Ref UserPool
         GOOGLE_SECRET_ARN: !Ref GoogleSecret
         GSC_SITE: !Ref SearchConsoleSite
+        GA4_PROPERTY: !Ref Ga4PropertyId
 
 Resources:
   # ---------- data ----------

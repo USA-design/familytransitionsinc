@@ -1,4 +1,4 @@
-// Google Search Console (read-only) for the CRM "Website" tab.
+// Google Search Console and Google Analytics 4 (both read-only) for the CRM "Website" tab.
 // Auth: a Google service account whose JSON key is pasted into the CRM's Google secret, and which has been
 // added as a Restricted user on the Search Console property. Results are cached for 6 hours.
 import { GetSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
@@ -7,7 +7,7 @@ import { createSign } from "node:crypto";
 import { ddb, TABLE } from "./lib.mjs";
 
 const sm = new SecretsManagerClient({});
-const SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
+const SCOPE = "https://www.googleapis.com/auth/webmasters.readonly https://www.googleapis.com/auth/analytics.readonly";
 let keyCache, keyCheckedAt = 0, tokenCache;
 
 // A found key is kept; a missing key is re-checked every 2 minutes so pasting it in takes effect quickly.
@@ -77,6 +77,57 @@ export async function searchReport(days) {
     totals: sum(byDate), previousTotals: sum(prevDate),
     daily: byDate.map((r) => ({ date: r.keys[0], clicks: r.clicks, impressions: r.impressions })),
     queries: queries.map(row), pages: pages.map(row), devices: devices.map(row),
+  };
+  const at = new Date().toISOString();
+  await ddb.send(new PutCommand({ TableName: TABLE, Item: { pk: "CACHE", sk: cacheKey, at, data } }));
+  return { ...data, cachedAt: at };
+}
+
+// ---------- Google Analytics 4 (Data API) ----------
+async function ga(body) {
+  const prop = process.env.GA4_PROPERTY || "368599167";
+  const res = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${prop}:runReport`, {
+    method: "POST", headers: { authorization: `Bearer ${await accessToken()}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const out = await res.json();
+  if (res.status === 403) {
+    const disabled = /SERVICE_DISABLED|has not been used|is disabled/i.test(JSON.stringify(out));
+    throw Object.assign(new Error(disabled ? "Turn on the Google Analytics Data API in the CRM's Google Cloud project."
+      : `Add ${(await googleKey()).client_email} as a Viewer in Google Analytics (Admin → Property access management).`), { status: 409, code: "no_access" });
+  }
+  if (!res.ok) throw Object.assign(new Error(`Google Analytics: ${out.error?.message || res.status}`), { status: 502 });
+  return (out.rows || []).map((r) => ({ d: (r.dimensionValues || []).map((x) => x.value), m: (r.metricValues || []).map((x) => Number(x.value)) }));
+}
+
+const AI_SOURCE = /chatgpt|openai|perplexity|claude\.ai|gemini|copilot|bard/i;
+
+// Ends yesterday (today's numbers are still filling in).
+export async function analyticsReport(days) {
+  const cacheKey = `GA4#${days}`;
+  const hit = (await ddb.send(new GetCommand({ TableName: TABLE, Key: { pk: "CACHE", sk: cacheKey } }))).Item;
+  if (hit && Date.now() - Date.parse(hit.at) < 6 * 36e5) return { ...hit.data, cachedAt: hit.at };
+
+  const end = new Date(Date.now() - 864e5), start = new Date(end - (days - 1) * 864e5);
+  const pEnd = new Date(start - 864e5), pStart = new Date(pEnd - (days - 1) * 864e5);
+  const cur = { startDate: iso(start), endDate: iso(end) }, prev = { startDate: iso(pStart), endDate: iso(pEnd) };
+  const M = (...n) => n.map((name) => ({ name }));
+  const [tot, daily, channels, sources, landing, devices] = await Promise.all([
+    ga({ dateRanges: [cur, prev], metrics: M("sessions", "totalUsers", "engagementRate", "averageSessionDuration", "keyEvents") }),
+    ga({ dateRanges: [cur], dimensions: [{ name: "date" }], metrics: M("sessions", "totalUsers"), orderBys: [{ dimension: { dimensionName: "date" } }], limit: 400 }),
+    ga({ dateRanges: [cur], dimensions: [{ name: "sessionDefaultChannelGroup" }], metrics: M("sessions", "engagementRate"), limit: 20 }),
+    ga({ dateRanges: [cur], dimensions: [{ name: "sessionSource" }], metrics: M("sessions"), limit: 200 }),
+    ga({ dateRanges: [cur], dimensions: [{ name: "landingPage" }], metrics: M("sessions", "engagementRate"), orderBys: [{ metric: { metricName: "sessions" }, desc: true }], limit: 25 }),
+    ga({ dateRanges: [cur], dimensions: [{ name: "deviceCategory" }], metrics: M("sessions"), limit: 5 }),
+  ]);
+  // With two date ranges GA adds a "date_range_0/1" dimension.
+  const pick = (i) => { const r = tot.find((x) => x.d[0] === `date_range_${i}`) || (i === 0 && tot[0]); return r ? { sessions: r.m[0], users: r.m[1], engagementRate: r.m[2], avgSeconds: r.m[3], keyEvents: r.m[4] } : null; };
+  const data = {
+    range: cur, previous: prev, totals: pick(0), previousTotals: pick(1),
+    daily: daily.map((r) => ({ date: `${r.d[0].slice(0, 4)}-${r.d[0].slice(4, 6)}-${r.d[0].slice(6)}`, sessions: r.m[0], users: r.m[1] })),
+    channels: channels.map((r) => ({ key: r.d[0], sessions: r.m[0], engagementRate: r.m[1] })).sort((a, b) => b.sessions - a.sessions),
+    aiSessions: sources.filter((r) => AI_SOURCE.test(r.d[0])).reduce((s, r) => s + r.m[0], 0),
+    aiSources: sources.filter((r) => AI_SOURCE.test(r.d[0])).map((r) => ({ key: r.d[0], sessions: r.m[0] })),
+    landing: landing.map((r) => ({ key: r.d[0], sessions: r.m[0], engagementRate: r.m[1] })),
+    devices: devices.map((r) => ({ key: r.d[0], sessions: r.m[0] })),
   };
   const at = new Date().toISOString();
   await ddb.send(new PutCommand({ TableName: TABLE, Item: { pk: "CACHE", sk: cacheKey, at, data } }));

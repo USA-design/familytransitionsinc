@@ -51,6 +51,16 @@ globalThis.fetch = async (url, opts) => {
     const ok = createVerify("RSA-SHA256").update(jwt[0] + "." + jwt[1]).verify(gkey.publicKey, Buffer.from(jwt[2], "base64url"));
     return { ok, status: ok ? 200 : 400, json: async () => ok ? { access_token: "ya29", expires_in: 3600 } : { error: "bad sig" } };
   }
+  if (String(url).includes("analyticsdata.googleapis.com")) {
+    const b = JSON.parse(opts.body); gscCalls.push(url); const dim = b.dimensions?.[0]?.name;
+    const R = (d, ...m) => ({ dimensionValues: d.map((value) => ({ value })), metricValues: m.map((x) => ({ value: String(x) })) });
+    const rows = !dim ? [R(["date_range_0"], 500, 400, 0.6, 95, 12), R(["date_range_1"], 400, 330, 0.55, 80, 9)]
+      : dim === "date" ? [R(["20261120"], 20, 18), R(["20261121"], 30, 25)]
+      : dim === "sessionDefaultChannelGroup" ? [R(["Direct"], 120, .5), R(["Organic Search"], 300, .62)]
+      : dim === "sessionSource" ? [R(["google"], 300), R(["chatgpt.com"], 7), R(["perplexity"], 2)]
+      : dim === "landingPage" ? [R(["/"], 200, .5), R(["/services/intensive-in-home/"], 80, .7)] : [R(["mobile"], 320), R(["desktop"], 180)];
+    return { ok: true, status: 200, json: async () => ({ rows }) };
+  }
   if (String(url).includes("searchconsole.googleapis.com")) {
     const b = JSON.parse(opts.body); gscCalls.push(url);
     const d = b.dimensions[0];
@@ -239,10 +249,14 @@ await ok("website tab: not connected → setup state; connected → Search Conso
   globalThis.GOOGLE_ON = true;
   (await import("../src/google.mjs")).resetGoogleCache();
   const w = J(await staff("GET /website", { qs: { days: "28" } }));
-  assert.equal(w.connected, true, JSON.stringify(w)); assert.equal(w.report.totals.clicks, 30); assert.equal(w.report.totals.impressions, 1000);
-  assert.equal(Math.round(w.report.totals.position * 10), 96); assert.equal(w.report.queries[0].key, "intensive in home richmond va");
-  assert.ok(gscCalls[0].includes("sc-domain%3Afamilytransitionsinc.com"));
-  assert.equal(typeof w.leads.google, "number");
+  assert.equal(w.connected, true, JSON.stringify(w));
+  const sr = w.search.data; assert.equal(sr.totals.clicks, 30); assert.equal(sr.totals.impressions, 1000);
+  assert.equal(Math.round(sr.totals.position * 10), 96); assert.equal(sr.queries[0].key, "intensive in home richmond va");
+  assert.ok(gscCalls.some((u) => u.includes("sc-domain%3Afamilytransitionsinc.com")));
+  const an = w.analytics.data; assert.equal(an.totals.sessions, 500); assert.equal(an.previousTotals.sessions, 400);
+  assert.equal(an.aiSessions, 9); assert.equal(an.channels[0].key, "Organic Search"); assert.equal(an.daily[0].date, "2026-11-20");
+  assert.ok(gscCalls.some((u) => u.includes("properties/368599167:runReport")));
+  assert.equal(typeof w.leads.google, "number"); assert.equal(typeof w.leads.byLanding, "object");
   const n = gscCalls.length; await staff("GET /website", { qs: { days: "28" } }); assert.equal(gscCalls.length, n); // cached
 });
 console.log(`\n${pass} test groups passed`);

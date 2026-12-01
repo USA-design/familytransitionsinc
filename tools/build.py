@@ -356,7 +356,7 @@ def page(path, title, desc, body, schemas, home=False):
 {FONTS}
 <link rel="stylesheet" href="/assets/site.css?v={CSS_V}">
 {ld}
-</head>
+{ANALYTICS_TAG}</head>
 <body>
 {topbar()}
 {header(home)}
@@ -490,6 +490,8 @@ def sync_home():
     if '"@type": "WebSite"' not in t:
         ws = {"@context": "https://schema.org", "@type": "WebSite", "name": "Family Transitions, Inc.", "url": SITE + "/"}
         t = t.replace("</head>", f'<script type="application/ld+json">{json.dumps(ws)}</script>\n</head>', 1)
+    t = re.sub(r'<script async src="https://www.googletagmanager.com/gtag/js[^<]*</script>\n<script>window.dataLayer[^<]*</script>\n?|<script>\(function\(w,d,s,l,i\)[^<]*</script>\n?', "", t)
+    if ANALYTICS_TAG: t = t.replace("</head>", ANALYTICS_TAG + "</head>", 1)
     t = re.sub(r'<link rel="stylesheet" href="/assets/site.css[^"]*">\n?', "", t)
     t = t.replace("</head>", f'<link rel="stylesheet" href="/assets/site.css?v={CSS_V}">\n</head>', 1)
     t = re.sub(r'<script src="/assets/forms.js[^"]*"[^>]*></script>\n?', "", t)
@@ -1107,6 +1109,21 @@ Key facts:
 CRM_CONFIG = json.loads((ROOT / "crm" / "config.json").read_text()) if (ROOT / "crm" / "config.json").exists() else {}
 FORMS_JS = (ROOT / "tools" / "forms.js").read_text()
 FORMS_V = hashlib.sha1(FORMS_JS.encode()).hexdigest()[:8]
+# Analytics: leave blank until launch day, then set ONE of these and rebuild (see README "Launch").
+# Never loaded on /crm/ (staff pages are separate static files). No ad features; forms send only a "lead submitted" event.
+ANALYTICS = {"ga4": "", "gtm": ""}  # e.g. {"ga4": "G-XXXXXXXXXX"} or {"gtm": "GTM-XXXXXXX"}
+if ANALYTICS["gtm"]:
+    ANALYTICS_TAG = (f"<script>(function(w,d,s,l,i){{w[l]=w[l]||[];w[l].push({{'gtm.start':new Date().getTime(),event:'gtm.js'}});"
+                     f"var f=d.getElementsByTagName(s)[0],j=d.createElement(s);j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i;"
+                     f"f.parentNode.insertBefore(j,f);}})(window,document,'script','dataLayer','{ANALYTICS['gtm']}');"
+                     f"window.gtag=function(){{dataLayer.push(arguments);}};</script>\n")
+elif ANALYTICS["ga4"]:
+    ANALYTICS_TAG = (f'<script async src="https://www.googletagmanager.com/gtag/js?id={ANALYTICS["ga4"]}"></script>\n'
+                     f"<script>window.dataLayer=window.dataLayer||[];function gtag(){{dataLayer.push(arguments);}}gtag('js',new Date());"
+                     f"gtag('config','{ANALYTICS['ga4']}',{{allow_google_signals:false,allow_ad_personalization_signals:false}});</script>\n")
+else:
+    ANALYTICS_TAG = ""
+
 FORMS_TAG = f'<script src="/assets/forms.js?v={FORMS_V}" data-api="{html.escape(CRM_CONFIG.get("apiUrl", ""))}" defer></script>'
 
 

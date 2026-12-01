@@ -137,3 +137,4 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--soft)}
 .setup code{background:var(--soft);padding:1px 6px;border-radius:5px;font-size:13px;word-break:break-all}
 .t td.q{max-width:340px;word-break:break-word}
 a.btn{text-decoration:none;display:inline-block}
+.wsec{margin-top:22px;border-top:1px solid var(--line);padding-top:18px}.wsec:first-child{margin-top:0;border-top:0;padding-top:0}

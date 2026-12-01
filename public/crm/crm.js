@@ -438,52 +438,87 @@
     return h("span", { class: "chg " + (good ? "up" : "down") }, txt + " vs previous " + wdays + " days");
   }
   function loadWebsite() {
-    var root = clear($("#website")); root.appendChild(h("p", { class: "muted", text: "Loading Google Search data…" }));
+    var root = clear($("#website")); root.appendChild(h("p", { class: "muted", text: "Loading Google data…" }));
     $$("#wdays button").forEach(function (b) { b.classList.toggle("on", Number(b.dataset.d) === wdays); });
     api("GET", "/website?days=" + wdays).then(function (w) {
       clear(root);
       if (!w.connected) { root.appendChild(websiteSetup(w)); return; }
-      var r = w.report, T = r.totals, P = r.previousTotals;
-      root.appendChild(h("div", { class: "kpis" },
-        h("div", { class: "kpi" }, h("b", {}, fmtN(T.clicks)), h("span", {}, "Clicks from Google"), change(T.clicks, P.clicks)),
-        h("div", { class: "kpi" }, h("b", {}, fmtN(T.impressions)), h("span", {}, "Times shown in Google"), change(T.impressions, P.impressions)),
-        h("div", { class: "kpi" }, h("b", {}, pct(T.ctr)), h("span", {}, "Click-through rate"), change(T.ctr * 100, P.impressions ? P.ctr * 100 : null, false, true)),
-        h("div", { class: "kpi" }, h("b", {}, T.position ? T.position.toFixed(1) : "—"), h("span", {}, "Average position (lower is better)"), change(T.position, P.position, true, true)),
-        h("div", { class: "kpi" }, h("b", {}, String(w.leads.google)), h("span", {}, "Leads from Google search")),
-        h("div", { class: "kpi" }, h("b", {}, String(w.leads.ai)), h("span", {}, "Leads from AI assistants"))));
-      var max = Math.max.apply(null, r.daily.map(function (d) { return d.clicks; }).concat(1));
-      var chart = h("div", { class: "chart", role: "img", "aria-label": "Clicks from Google per day" });
-      r.daily.forEach(function (d) {
-        var b = h("div", { class: "b", tabindex: "0" }, h("span", { class: "tip" }, new Date(d.date + "T12:00").toLocaleDateString([], { month: "short", day: "numeric" }) + ": " + d.clicks + " clicks, " + fmtN(d.impressions) + " impressions"));
-        b.style.height = (d.clicks / max * 100) + "%"; chart.appendChild(b);
-      });
       var fmtD = function (s) { return new Date(s + "T12:00").toLocaleDateString([], { month: "short", day: "numeric" }); };
-      var tbl = function (title, rows, label, fmtKey) {
-        return h("div", { class: "panel" }, h("h3", {}, title), rows.length ? h("table", { class: "t" },
-          h("thead", {}, h("tr", {}, h("th", {}, label), h("th", { class: "n" }, "Clicks"), h("th", { class: "n" }, "Shown"), h("th", { class: "n" }, "CTR"), h("th", { class: "n" }, "Position"))),
-          h("tbody", {}, rows.map(function (x) { return h("tr", {}, h("td", { class: "q" }, fmtKey(x.key)), h("td", { class: "n" }, fmtN(x.clicks)), h("td", { class: "n" }, fmtN(x.impressions)), h("td", { class: "n" }, pct(x.ctr)), h("td", { class: "n" }, x.position.toFixed(1))); })))
-          : h("p", { class: "muted", text: "No data for this period." }));
+      var bars = function (label, rows, val, tip) {
+        var max = Math.max.apply(null, rows.map(val).concat(1)), chart = h("div", { class: "chart", role: "img", "aria-label": label });
+        rows.forEach(function (d) { var b = h("div", { class: "b", tabindex: "0" }, h("span", { class: "tip" }, tip(d))); b.style.height = (val(d) / max * 100) + "%"; chart.appendChild(b); });
+        return h("div", { class: "panel wide" }, h("h3", {}, label), chart, h("div", { class: "axis" }, h("span", {}, rows[0] ? fmtD(rows[0].date) : ""), h("span", {}, "peak " + fmtN(max) + "/day"), h("span", {}, rows.length ? fmtD(rows[rows.length - 1].date) : "")));
       };
-      var path = function (u) { try { return new URL(u).pathname; } catch (e) { return u; } };
-      var dev = { MOBILE: "Phone", DESKTOP: "Computer", TABLET: "Tablet" };
-      root.appendChild(h("div", { class: "rgrid" },
-        h("div", { class: "panel wide" }, h("h3", {}, "Clicks from Google per day"), chart, h("div", { class: "axis" }, h("span", {}, r.daily[0] ? fmtD(r.daily[0].date) : ""), h("span", {}, "peak " + max + "/day"), h("span", {}, r.daily.length ? fmtD(r.daily[r.daily.length - 1].date) : ""))),
-        tbl("Top searches", r.queries, "What people searched", function (k) { return k; }),
-        tbl("Top pages", r.pages, "Page", path),
-        tbl("Devices", r.devices, "Device", function (k) { return dev[k] || k; })));
-      root.appendChild(h("p", { class: "muted small", text: "Google Search data for " + fmtD(r.range.startDate) + " – " + fmtD(r.range.endDate) + " (Google runs about 3 days behind). Compared with " + fmtD(r.previous.startDate) + " – " + fmtD(r.previous.endDate) + ". Refreshed every 6 hours; last " + when(r.cachedAt) + ". Some searches are hidden by Google for privacy, so the top lists don't add up to the totals." }));
+      var section = function (title, sub) { return h("div", { class: "bar wsec" }, h("h2", {}, title), h("span", { class: "muted small" }, sub)); };
+      var problem = function (msg) { return h("div", { class: "panel narrow" }, h("p", { class: "err", text: msg }), h("p", { class: "muted small", text: "The CRM's Google account: " + w.serviceAccount })); };
+
+      // Visitors (Google Analytics)
+      root.appendChild(section("Visitors", "Google Analytics · every visit, from any source"));
+      if (w.analytics.problem) root.appendChild(problem(w.analytics.problem));
+      else {
+        var a = w.analytics.data, T = a.totals || { sessions: 0, users: 0, engagementRate: 0, avgSeconds: 0 }, P = a.previousTotals;
+        var conv = T.sessions ? w.leads.total / T.sessions : 0;
+        root.appendChild(h("div", { class: "kpis" },
+          h("div", { class: "kpi" }, h("b", {}, fmtN(T.sessions)), h("span", {}, "Visits"), change(T.sessions, P && P.sessions)),
+          h("div", { class: "kpi" }, h("b", {}, fmtN(T.users)), h("span", {}, "Visitors"), change(T.users, P && P.users)),
+          h("div", { class: "kpi" }, h("b", {}, String(w.leads.total)), h("span", {}, "Website leads (CRM)")),
+          h("div", { class: "kpi" }, h("b", {}, pct(conv)), h("span", {}, "Visits that became leads")),
+          h("div", { class: "kpi" }, h("b", {}, pct(T.engagementRate)), h("span", {}, "Engaged visits"), change(T.engagementRate * 100, P ? P.engagementRate * 100 : null, false, true)),
+          h("div", { class: "kpi" }, h("b", {}, fmtN(a.aiSessions)), h("span", {}, "Visits from AI assistants"))));
+        var landTbl = h("table", { class: "t" }, h("thead", {}, h("tr", {}, h("th", {}, "Landing page"), h("th", { class: "n" }, "Visits"), h("th", { class: "n" }, "Engaged"), h("th", { class: "n" }, "Leads"), h("th", { class: "n" }, "Lead rate"))),
+          h("tbody", {}, a.landing.map(function (x) { var n = w.leads.byLanding[x.key] || 0; return h("tr", {}, h("td", { class: "q" }, x.key || "(not set)"), h("td", { class: "n" }, fmtN(x.sessions)), h("td", { class: "n" }, pct(x.engagementRate)), h("td", { class: "n" }, String(n)), h("td", { class: "n" }, x.sessions ? pct(n / x.sessions) : "—")); })));
+        var simple = function (title, rows, label, f) { return h("div", { class: "panel" }, h("h3", {}, title), rows.length ? h("table", { class: "t" }, h("thead", {}, h("tr", {}, h("th", {}, label), h("th", { class: "n" }, "Visits"))),
+          h("tbody", {}, rows.map(function (x) { return h("tr", {}, h("td", {}, f ? f(x.key) : x.key), h("td", { class: "n" }, fmtN(x.sessions))); }))) : h("p", { class: "muted", text: "No data." })); };
+        var cap = function (k) { return k.charAt(0).toUpperCase() + k.slice(1); };
+        root.appendChild(h("div", { class: "rgrid" },
+          bars("Visits per day", a.daily, function (d) { return d.sessions; }, function (d) { return fmtD(d.date) + ": " + d.sessions + " visits, " + d.users + " visitors"; }),
+          h("div", { class: "panel wide" }, h("h3", {}, "Top landing pages and the leads they brought in"), landTbl),
+          simple("Where visits came from", a.channels, "Channel"),
+          simple("AI assistants", a.aiSources, "Source"),
+          simple("Devices", a.devices, "Device", cap)));
+        root.appendChild(h("p", { class: "muted small", text: "Google Analytics " + fmtD(a.range.startDate) + " – " + fmtD(a.range.endDate) + ", compared with " + fmtD(a.previous.startDate) + " – " + fmtD(a.previous.endDate) + ". Leads are matched to the first page each person landed on. Refreshed every 6 hours; last " + when(a.cachedAt) + "." }));
+      }
+
+      // Google Search (Search Console)
+      root.appendChild(section("Google Search", "Search Console · how FTI shows up in Google"));
+      if (w.search.problem) root.appendChild(problem(w.search.problem));
+      else {
+        var r = w.search.data, S = r.totals, SP = r.previousTotals;
+        root.appendChild(h("div", { class: "kpis" },
+          h("div", { class: "kpi" }, h("b", {}, fmtN(S.clicks)), h("span", {}, "Clicks from Google"), change(S.clicks, SP.clicks)),
+          h("div", { class: "kpi" }, h("b", {}, fmtN(S.impressions)), h("span", {}, "Times shown in Google"), change(S.impressions, SP.impressions)),
+          h("div", { class: "kpi" }, h("b", {}, pct(S.ctr)), h("span", {}, "Click-through rate"), change(S.ctr * 100, SP.impressions ? SP.ctr * 100 : null, false, true)),
+          h("div", { class: "kpi" }, h("b", {}, S.position ? S.position.toFixed(1) : "—"), h("span", {}, "Average position (lower is better)"), change(S.position, SP.position, true, true)),
+          h("div", { class: "kpi" }, h("b", {}, String(w.leads.google)), h("span", {}, "Leads from Google search")),
+          h("div", { class: "kpi" }, h("b", {}, String(w.leads.ai)), h("span", {}, "Leads from AI assistants"))));
+        var tbl = function (title, rows, label, fmtKey) {
+          return h("div", { class: "panel" }, h("h3", {}, title), rows.length ? h("table", { class: "t" },
+            h("thead", {}, h("tr", {}, h("th", {}, label), h("th", { class: "n" }, "Clicks"), h("th", { class: "n" }, "Shown"), h("th", { class: "n" }, "CTR"), h("th", { class: "n" }, "Position"))),
+            h("tbody", {}, rows.map(function (x) { return h("tr", {}, h("td", { class: "q" }, fmtKey(x.key)), h("td", { class: "n" }, fmtN(x.clicks)), h("td", { class: "n" }, fmtN(x.impressions)), h("td", { class: "n" }, pct(x.ctr)), h("td", { class: "n" }, x.position.toFixed(1))); })))
+            : h("p", { class: "muted", text: "No data for this period." }));
+        };
+        var path = function (u) { try { return new URL(u).pathname; } catch (e) { return u; } };
+        var dev = { MOBILE: "Phone", DESKTOP: "Computer", TABLET: "Tablet" };
+        root.appendChild(h("div", { class: "rgrid" },
+          bars("Clicks from Google per day", r.daily, function (d) { return d.clicks; }, function (d) { return fmtD(d.date) + ": " + d.clicks + " clicks, " + fmtN(d.impressions) + " impressions"; }),
+          tbl("Top searches", r.queries, "What people searched", function (k) { return k; }),
+          tbl("Top pages in Google", r.pages, "Page", path),
+          tbl("Devices", r.devices, "Device", function (k) { return dev[k] || k; })));
+        root.appendChild(h("p", { class: "muted small", text: "Search Console " + fmtD(r.range.startDate) + " – " + fmtD(r.range.endDate) + " (Google runs about 3 days behind), compared with " + fmtD(r.previous.startDate) + " – " + fmtD(r.previous.endDate) + ". Some searches are hidden by Google for privacy, so the top lists don't add up to the totals. Last refreshed " + when(r.cachedAt) + "." }));
+      }
     }).catch(fail(root));
   }
   function websiteSetup(w) {
     var code = function (t) { return h("code", {}, t); };
-    return h("div", { class: "panel narrow setup" }, h("h3", {}, "Connect Google Search Console"),
-      w.problem ? h("p", { class: "err", text: w.problem }) : h("p", { class: "muted", text: "One-time setup. The CRM reads Search Console with its own read-only Google account, so nobody has to share a password." }),
+    return h("div", { class: "panel narrow setup" }, h("h3", {}, "Connect Google Analytics and Search Console"),
+      h("p", { class: "muted", text: "One-time setup. The CRM reads both with its own read-only Google account, so nobody has to share a password." }),
       h("ol", {},
-        h("li", {}, "In Google Cloud (console.cloud.google.com), create a project named ", code("FTI CRM"), " and turn on the ", h("b", {}, "Google Search Console API"), "."),
+        h("li", {}, "In Google Cloud (console.cloud.google.com), create a project named ", code("FTI CRM"), " and turn on the ", h("b", {}, "Google Search Console API"), " and the ", h("b", {}, "Google Analytics Data API"), "."),
         h("li", {}, "Under IAM & Admin → Service Accounts, create one named ", code("fti-crm-search"), " (no roles needed). Open it → Keys → Add key → JSON. A key file downloads."),
         h("li", {}, "In AWS Secrets Manager (N. Virginia), open ", code("fti-crm-dev/google"), " → Retrieve secret value → Edit → Plaintext, and paste the whole key file. Then delete the downloaded file."),
-        h("li", {}, "In Search Console for ", code(w.site), ", go to Settings → Users and permissions → Add user. Enter the service account's email", w.serviceAccount ? [" (", code(w.serviceAccount), ")"] : " (it ends in .iam.gserviceaccount.com)", " with ", h("b", {}, "Restricted"), " permission."),
-        h("li", {}, "Come back here and refresh. Data appears within a minute or two.")));
+        h("li", {}, "In Search Console for ", code(w.site), ": Settings → Users and permissions → Add user → the service account's email (ends in .iam.gserviceaccount.com), ", h("b", {}, "Restricted"), "."),
+        h("li", {}, "In Google Analytics (property ", code(w.property), "): Admin → Property access management → + → the same email, role ", h("b", {}, "Viewer"), "."),
+        h("li", {}, "Refresh this page.")));
   }
 
   // ---------- campaigns: sequences + one-time ----------
@@ -817,16 +852,30 @@
       return ok(r);
     }
     if (base === "/website") {
-      var nd = Number(q.split("=")[1]) || 28, daily = [], end = new Date(Date.now() - 3 * 864e5);
-      for (var di = nd - 1; di >= 0; di--) { var dd = new Date(end - di * 864e5); daily.push({ date: dd.toISOString().slice(0, 10), clicks: Math.round(9 + 6 * Math.sin(di / 3) + (nd - di) / 6 + (dd.getDay() % 6 ? 3 : -4)), impressions: Math.round(420 + 90 * Math.cos(di / 4) + (nd - di) * 2) }); }
-      var tc = daily.reduce(function (a, x) { return a + x.clicks; }, 0), ti = daily.reduce(function (a, x) { return a + x.impressions; }, 0);
+      var nd = Number(q.split("=")[1]) || 28, daily = [], gdaily = [], end = new Date(Date.now() - 3 * 864e5), gend = new Date(Date.now() - 864e5);
+      for (var di = nd - 1; di >= 0; di--) {
+        var dd = new Date(end - di * 864e5), wk = dd.getDay() % 6 ? 1 : 0.6;
+        daily.push({ date: dd.toISOString().slice(0, 10), clicks: Math.round((9 + 6 * Math.sin(di / 3) + (nd - di) / 6) * wk), impressions: Math.round(420 + 90 * Math.cos(di / 4) + (nd - di) * 2) });
+        var gd = new Date(gend - di * 864e5), gw = gd.getDay() % 6 ? 1 : 0.55; var ss = Math.round((38 + 9 * Math.sin(di / 2.5) + (nd - di) / 5) * gw);
+        gdaily.push({ date: gd.toISOString().slice(0, 10), sessions: ss, users: Math.round(ss * 0.82) });
+      }
+      var tc = daily.reduce(function (a, x) { return a + x.clicks; }, 0), ti = daily.reduce(function (a, x) { return a + x.impressions; }, 0), ts = gdaily.reduce(function (a, x) { return a + x.sessions; }, 0);
       var qrow = function (k, c, i, pos) { return { key: k, clicks: c, impressions: i, ctr: c / i, position: pos }; };
-      return ok({ connected: true, site: "sc-domain:familytransitionsinc.com", days: nd, leads: { google: Math.round(nd / 4), ai: Math.max(1, Math.round(nd / 14)), total: nd },
-        report: { range: { startDate: daily[0].date, endDate: daily[daily.length - 1].date }, previous: { startDate: new Date(end - (2 * nd - 1) * 864e5).toISOString().slice(0, 10), endDate: new Date(end - nd * 864e5).toISOString().slice(0, 10) },
-          totals: { clicks: tc, impressions: ti, ctr: tc / ti, position: 14.2 }, previousTotals: { clicks: Math.round(tc * 0.82), impressions: Math.round(ti * 0.9), ctr: tc * 0.82 / (ti * 0.9), position: 16.8 }, daily: daily, cachedAt: new Date().toISOString(),
+      var srow = function (k, n, er) { return { key: k, sessions: n, engagementRate: er }; };
+      var prevR = function (n) { return { startDate: new Date(Date.now() - (2 * n + 2) * 864e5).toISOString().slice(0, 10), endDate: new Date(Date.now() - (n + 2) * 864e5).toISOString().slice(0, 10) }; };
+      return ok({ connected: true, site: "sc-domain:familytransitionsinc.com", property: "368599167", serviceAccount: "fti-crm-search@fti-crm.iam.gserviceaccount.com", days: nd,
+        leads: { total: Math.round(ts * 0.024), google: Math.round(nd / 4), ai: Math.max(1, Math.round(nd / 14)), byLanding: { "/": Math.round(nd / 5), "/services/intensive-in-home/": Math.round(nd / 9), "/become-a-provider/": Math.round(nd / 10), "/referrals/": Math.round(nd / 8), "/which-service/": Math.round(nd / 12) } },
+        analytics: { data: { range: { startDate: gdaily[0].date, endDate: gdaily[gdaily.length - 1].date }, previous: prevR(nd), daily: gdaily, cachedAt: new Date().toISOString(),
+          totals: { sessions: ts, users: Math.round(ts * 0.82), engagementRate: 0.58, avgSeconds: 96 }, previousTotals: { sessions: Math.round(ts * 0.87), users: Math.round(ts * 0.72), engagementRate: 0.54, avgSeconds: 88 },
+          channels: [srow("Organic Search", Math.round(ts * 0.47), .61), srow("Direct", Math.round(ts * 0.31), .52), srow("Referral", Math.round(ts * 0.09), .66), srow("Organic Social", Math.round(ts * 0.06), .41), srow("Unassigned", Math.round(ts * 0.03), .3)],
+          aiSessions: Math.round(ts * 0.04), aiSources: [srow("chatgpt.com", Math.round(ts * 0.03)), srow("perplexity.ai", Math.round(ts * 0.007)), srow("gemini.google.com", Math.round(ts * 0.003))],
+          landing: [srow("/", Math.round(ts * 0.38), .55), srow("/services/intensive-in-home/", Math.round(ts * 0.12), .68), srow("/become-a-provider/", Math.round(ts * 0.09), .7), srow("/careers/", Math.round(ts * 0.08), .62), srow("/referrals/", Math.round(ts * 0.05), .74), srow("/which-service/", Math.round(ts * 0.04), .81), srow("/locations/petersburg/", Math.round(ts * 0.04), .49)],
+          devices: [srow("mobile", Math.round(ts * 0.63)), srow("desktop", Math.round(ts * 0.34)), srow("tablet", Math.round(ts * 0.03))] } },
+        search: { data: { range: { startDate: daily[0].date, endDate: daily[daily.length - 1].date }, previous: prevR(nd + 2), daily: daily, cachedAt: new Date().toISOString(),
+          totals: { clicks: tc, impressions: ti, ctr: tc / ti, position: 14.2 }, previousTotals: { clicks: Math.round(tc * 0.82), impressions: Math.round(ti * 0.9), ctr: tc * 0.82 / (ti * 0.9), position: 16.8 },
           queries: [qrow("family transitions inc", 61, 140, 1.2), qrow("intensive in home services richmond va", 18, 610, 7.4), qrow("sponsored residential provider virginia", 11, 380, 9.1), qrow("dd day support petersburg va", 9, 150, 4.3), qrow("mental health skill building chesterfield", 6, 290, 11.6), qrow("family therapy north chesterfield", 4, 520, 18.2)],
           pages: [qrow("https://familytransitionsinc.com/", 88, 2100, 6.1), qrow("https://familytransitionsinc.com/services/intensive-in-home/", 24, 1300, 9.8), qrow("https://familytransitionsinc.com/become-a-provider/", 15, 700, 10.4), qrow("https://familytransitionsinc.com/services/dd-day-support/", 11, 260, 5.2)],
-          devices: [qrow("MOBILE", Math.round(tc * 0.64), Math.round(ti * 0.6), 13.1), qrow("DESKTOP", Math.round(tc * 0.32), Math.round(ti * 0.36), 15.6), qrow("TABLET", Math.round(tc * 0.04), Math.round(ti * 0.04), 14.9)] } });
+          devices: [qrow("MOBILE", Math.round(tc * 0.64), Math.round(ti * 0.6), 13.1), qrow("DESKTOP", Math.round(tc * 0.32), Math.round(ti * 0.36), 15.6), qrow("TABLET", Math.round(tc * 0.04), Math.round(ti * 0.04), 14.9)] } } });
     }
     if (base === "/sequences" && method === "GET") return ok({ sequences: D.seqs });
     if (base === "/sequences" && method === "POST") { if (body.starters) return ok({ sequences: D.seqs }); if (!body.name) return no("Give the sequence a name."); var ns = Object.assign({ id: "s" + Date.now() }, body); ns.steps = ns.steps.map(function (st) { return Object.assign({}, st, { day: Number(st.day) }); }); D.seqs.push(ns); return ok({ sequence: ns }); }

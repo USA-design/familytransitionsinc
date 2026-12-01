@@ -12,7 +12,7 @@ import {
   sendEmail, sendSms, twilio, isOptedOut, fillTemplate, unsubscribeLink, partnerKey,
 } from "./lib.mjs";
 import { who, canPipeline, mustAdmin, ROLES } from "./auth.mjs";
-import { googleKey, searchReport } from "./google.mjs";
+import { googleKey, searchReport, analyticsReport } from "./google.mjs";
 import { listSequences, getSequence, cleanSequence, saveSequence, deleteSequence, listEnrollments, enroll, stopEnrollment, ORG_FOOTER, STARTERS } from "./sequences.mjs";
 
 const s3 = new S3Client({});
@@ -249,18 +249,19 @@ const routes = {
   "GET /website": async (e, u) => {
     const days = [7, 28, 90].includes(Number(e.queryStringParameters?.days)) ? Number(e.queryStringParameters.days) : 28;
     const key = await googleKey();
-    const site = process.env.GSC_SITE || "sc-domain:familytransitionsinc.com";
-    if (!key) return { connected: false, site };
-    let report;
-    try { report = await searchReport(days); }
-    catch (err) { if (err.code) return { connected: false, site, serviceAccount: key.client_email, problem: err.message }; throw err; }
-    const from = report.range.startDate, to = report.range.endDate + "T23:59:59";
-    const leads = (await allowedLeads(u, 5000)).filter((l) => l.createdAt >= from && l.createdAt <= to);
-    const count = (f) => leads.filter(f).length;
+    const site = process.env.GSC_SITE || "sc-domain:familytransitionsinc.com", property = process.env.GA4_PROPERTY || "368599167";
+    if (!key) return { connected: false, site, property };
+    const settle = (p) => p.then((data) => ({ data }), (err) => { if (err.code || err.status === 502) return { problem: err.message }; throw err; });
+    const [search, analytics] = await Promise.all([settle(searchReport(days)), settle(analyticsReport(days))]);
+    // CRM leads for the Analytics window (ends yesterday), matched to first landing page.
+    const from = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+    const leads = (await allowedLeads(u, 5000)).filter((l) => l.createdAt.slice(0, 10) >= from && l.form !== "import" && l.form !== "manual");
+    const count = (f) => leads.filter(f).length, byLanding = {};
+    for (const l of leads) { const p = (l.attribution?.landing || l.page || "").split("?")[0]; if (p) byLanding[p] = (byLanding[p] || 0) + 1; }
     await audit(u.email, "website", null, String(days));
-    return { connected: true, site, serviceAccount: key.client_email, days, report,
-      leads: { total: leads.length, google: count((l) => l.channel === "Google (organic)"), ai: count((l) => l.channel === "AI assistant"),
-        otherSearch: count((l) => l.channel === "Other search"), quiz: count((l) => l.form === "quiz") } };
+    return { connected: true, site, property, serviceAccount: key.client_email, days, search, analytics,
+      leads: { total: leads.filter((l) => l.form !== "call" && l.form !== "sms").length, google: count((l) => l.channel === "Google (organic)"),
+        ai: count((l) => l.channel === "AI assistant"), otherSearch: count((l) => l.channel === "Other search"), quiz: count((l) => l.form === "quiz"), byLanding } };
   },
 
   // ---------- reports ----------
