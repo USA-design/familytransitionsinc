@@ -33,6 +33,9 @@ Parameters:
   ReviewUrlPetersburg:
     Type: String
     Default: ""
+  SearchConsoleSite:
+    Type: String
+    Default: "sc-domain:familytransitionsinc.com"
   AdminEmails:
     Type: String
     Description: Comma-separated emails that always have the admin role.
@@ -67,6 +70,8 @@ Globals:
         AUTO_REPLY_SMS: !Ref AutoReplySms
         ADMIN_EMAILS: !Ref AdminEmails
         USER_POOL_ID: !Ref UserPool
+        GOOGLE_SECRET_ARN: !Ref GoogleSecret
+        GSC_SITE: !Ref SearchConsoleSite
 
 Resources:
   # ---------- data ----------
@@ -133,6 +138,13 @@ Resources:
       Name: !Sub fti-crm-${Stage}/twilio
       Description: "Fill in after deploy: accountSid, authToken, and from (+1XXXXXXXXXX) or messagingServiceSid."
       SecretString: '{"accountSid":"","authToken":"","from":"","messagingServiceSid":""}'
+
+  GoogleSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub fti-crm-${Stage}/google
+      Description: "Paste the Google service account JSON key here (read-only Search Console access)."
+      SecretString: '{}'
 
   UnsubSecret:
     Type: AWS::SecretsManager::Secret
@@ -288,6 +300,7 @@ Resources:
         - S3ReadPolicy: { BucketName: !Ref FilesBucket }
         - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref TwilioSecret }
         - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref UnsubSecret }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref GoogleSecret }
         - Statement:
             - { Effect: Allow, Action: [ses:SendEmail], Resource: "*" }
             - Effect: Allow
@@ -323,6 +336,7 @@ Resources:
         TeamNew: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: POST, Path: "/team" } }
         TeamPatch: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: PATCH, Path: "/team/{id}" } }
         Audit: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/audit" } }
+        Website: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/website" } }
 
   SchedulerLogs:
     Type: AWS::Logs::LogGroup
@@ -368,6 +382,9 @@ Outputs:
   TwilioIncomingWebhook:
     Description: Paste into the Twilio number's "A message comes in" webhook (HTTP POST).
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/twilio/inbound
+  GoogleSecretName:
+    Description: Paste the Google service account JSON key into this secret.
+    Value: !Sub fti-crm-${Stage}/google
   TwilioVoiceWebhook:
     Description: Paste into the Twilio number's "A call comes in" webhook (HTTP POST) for missed-call text-back.
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/twilio/voice

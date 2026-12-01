@@ -12,6 +12,7 @@ import {
   sendEmail, sendSms, twilio, isOptedOut, fillTemplate, unsubscribeLink, partnerKey,
 } from "./lib.mjs";
 import { who, canPipeline, mustAdmin, ROLES } from "./auth.mjs";
+import { googleKey, searchReport } from "./google.mjs";
 import { listSequences, getSequence, cleanSequence, saveSequence, deleteSequence, listEnrollments, enroll, stopEnrollment, ORG_FOOTER, STARTERS } from "./sequences.mjs";
 
 const s3 = new S3Client({});
@@ -242,6 +243,24 @@ const routes = {
     await ddb.send(new PutCommand({ TableName: TABLE, Item: JSON.parse(JSON.stringify(item)) }));
     await audit(u.email, "partner_update", null, k);
     return { partner: { key: k, ...item } };
+  },
+
+  // ---------- website (Google Search Console) ----------
+  "GET /website": async (e, u) => {
+    const days = [7, 28, 90].includes(Number(e.queryStringParameters?.days)) ? Number(e.queryStringParameters.days) : 28;
+    const key = await googleKey();
+    const site = process.env.GSC_SITE || "sc-domain:familytransitionsinc.com";
+    if (!key) return { connected: false, site };
+    let report;
+    try { report = await searchReport(days); }
+    catch (err) { if (err.code) return { connected: false, site, serviceAccount: key.client_email, problem: err.message }; throw err; }
+    const from = report.range.startDate, to = report.range.endDate + "T23:59:59";
+    const leads = (await allowedLeads(u, 5000)).filter((l) => l.createdAt >= from && l.createdAt <= to);
+    const count = (f) => leads.filter(f).length;
+    await audit(u.email, "website", null, String(days));
+    return { connected: true, site, serviceAccount: key.client_email, days, report,
+      leads: { total: leads.length, google: count((l) => l.channel === "Google (organic)"), ai: count((l) => l.channel === "AI assistant"),
+        otherSearch: count((l) => l.channel === "Other search"), quiz: count((l) => l.form === "quiz") } };
   },
 
   // ---------- reports ----------

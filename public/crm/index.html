@@ -6,8 +6,8 @@
 <meta name="robots" content="noindex, nofollow">
 <title>FTI CRM</title>
 <link rel="icon" href="/assets/fti-logo.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/crm/crm.css?v=6">
-<script src="/crm/crm.js?v=5" defer></script>
+<link rel="stylesheet" href="/crm/crm.css?v=7">
+<script src="/crm/crm.js?v=7" defer></script>
 </head>
 <body>
 <header class="top">
@@ -18,6 +18,7 @@
     <button class="tab" data-view="inbox">Inbox <span id="unread-n" class="badge" hidden></span></button>
     <button class="tab" data-view="partners" data-needs="client">Partners</button>
     <button class="tab" data-view="reports">Reports</button>
+    <button class="tab" data-view="website">Website</button>
     <button class="tab" data-view="campaigns" data-admin>Campaigns</button>
     <button class="tab" data-view="team" data-admin>Team</button>
   </nav>
@@ -70,6 +71,13 @@
     <div class="bar"><h2>Lead reports</h2><span class="grow"></span>
       <select id="days" aria-label="Date range"><option value="30">Last 30 days</option><option value="90" selected>Last 90 days</option><option value="365">Last 12 months</option></select></div>
     <div id="reports"></div>
+  </section>
+
+  <section id="view-website" class="view" hidden>
+    <div class="bar"><h2>Website performance</h2><span class="muted small">Google Search</span><span class="grow"></span>
+      <div class="seg" id="wdays"><button data-d="7">7 days</button><button class="on" data-d="28">28 days</button><button data-d="90">3 months</button></div>
+      <a class="btn line" href="https://search.google.com/search-console?resource_id=sc-domain%3Afamilytransitionsinc.com" target="_blank" rel="noopener">Open Search Console ↗</a></div>
+    <div id="website"></div>
   </section>
 
   <section id="view-campaigns" class="view" hidden>

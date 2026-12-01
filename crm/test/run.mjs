@@ -1,7 +1,9 @@
 // Offline tests: fakes DynamoDB, SES, Secrets Manager, S3 presigning and Twilio, then runs the real handlers.
 // Run: node crm/test/run.mjs
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync, createVerify } from "node:crypto";
+const gkey = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const GKEY = { client_email: "crm@fti.iam.gserviceaccount.com", private_key: gkey.privateKey.export({ type: "pkcs8", format: "pem" }) };
 import { createRequire } from "node:module";
 const require = createRequire(new URL("../src/package.json", import.meta.url));
 const bases = new Set(["@aws-sdk/client-dynamodb:DynamoDBClient", "@aws-sdk/lib-dynamodb:DynamoDBDocumentClient", "@aws-sdk/client-sesv2:SESv2Client",
@@ -10,7 +12,7 @@ const bases = new Set(["@aws-sdk/client-dynamodb:DynamoDBClient", "@aws-sdk/lib-
 process.env.TABLE_NAME = "t"; process.env.FILES_BUCKET = "b"; process.env.NOTIFY_EMAIL = "staff@example.org";
 process.env.FROM_EMAIL = "crm@example.org"; process.env.CRM_URL = "https://x/crm/"; process.env.TWILIO_SECRET_ARN = "tw";
 process.env.UNSUB_SECRET_ARN = "un"; process.env.REVIEW_URL_NORTH_CHESTERFIELD = "https://g.page/r/nc"; process.env.AUTO_REPLY_SMS = "on";
-process.env.ADMIN_EMAILS = "glenn@example.org"; process.env.USER_POOL_ID = "pool"; process.env.AWS_REGION = "us-east-1"; process.env.AWS_ACCESS_KEY_ID = "x"; process.env.AWS_SECRET_ACCESS_KEY = "x";
+process.env.ADMIN_EMAILS = "glenn@example.org"; process.env.USER_POOL_ID = "pool"; process.env.GOOGLE_SECRET_ARN = "gg"; process.env.AWS_REGION = "us-east-1"; process.env.AWS_ACCESS_KEY_ID = "x"; process.env.AWS_SECRET_ACCESS_KEY = "x";
 
 const db = new Map(); const emails = []; const texts = []; const cognitoCalls = [];
 const key = (i) => `${i.pk}|${i.sk}`;
@@ -37,11 +39,25 @@ const fakeSend = async function (cmd) {
   if (n === "AdminListGroupsForUserCommand") return { Groups: [{ GroupName: "admin" }] };
   if (/^Admin/.test(n)) { cognitoCalls.push(n); return { User: { Username: "u2" } }; }
   if (n === "SendEmailCommand") { emails.push(i); return { MessageId: "m" + emails.length }; }
+  if (n === "GetSecretValueCommand" && i.SecretId === "gg") return { SecretString: globalThis.GOOGLE_ON ? JSON.stringify(GKEY) : "{}" };
   if (n === "GetSecretValueCommand") return { SecretString: i.SecretId === "tw" ? JSON.stringify({ accountSid: "AC1", authToken: "tok", from: "+18045550000" }) : "unsub-key" };
   throw new Error("unmocked " + n);
 };
 for (const b of bases) b.send = fakeSend;
-globalThis.fetch = async (url, opts) => { texts.push(Object.fromEntries(opts.body)); return { ok: true, json: async () => ({ sid: "SM" + texts.length }) }; };
+const gscCalls = [];
+globalThis.fetch = async (url, opts) => {
+  if (String(url).startsWith("https://oauth2.googleapis.com/token")) {
+    const jwt = new URLSearchParams(opts.body).get("assertion").split(".");
+    const ok = createVerify("RSA-SHA256").update(jwt[0] + "." + jwt[1]).verify(gkey.publicKey, Buffer.from(jwt[2], "base64url"));
+    return { ok, status: ok ? 200 : 400, json: async () => ok ? { access_token: "ya29", expires_in: 3600 } : { error: "bad sig" } };
+  }
+  if (String(url).includes("searchconsole.googleapis.com")) {
+    const b = JSON.parse(opts.body); gscCalls.push(url);
+    const d = b.dimensions[0];
+    const rows = d === "date" ? [{ keys: [b.startDate], clicks: 10, impressions: 400, ctr: .025, position: 12 }, { keys: [b.endDate], clicks: 20, impressions: 600, ctr: .033, position: 8 }]
+      : [{ keys: [d === "query" ? "intensive in home richmond va" : d === "page" ? "https://familytransitionsinc.com/" : "MOBILE"], clicks: 12, impressions: 300, ctr: .04, position: 5.5 }];
+    return { ok: true, status: 200, json: async () => ({ rows }) };
+  } texts.push(Object.fromEntries(opts.body)); return { ok: true, json: async () => ({ sid: "SM" + texts.length }) }; };
 
 const { handler: submit } = await import("../src/submit.mjs");
 const { handler: api } = await import("../src/api.mjs");
@@ -217,5 +233,16 @@ await ok("import skips duplicates and rows without contact info; team admin call
   await staff("POST /team", { body: { email: "new@ex.org", role: "intake" } });
   assert.ok(cognitoCalls.includes("AdminCreateUserCommand") && cognitoCalls.includes("AdminAddUserToGroupCommand"));
   assert.ok(J(await staff("GET /audit")).entries.some((x) => x.action === "user_invite"));
+});
+await ok("website tab: not connected → setup state; connected → Search Console totals, comparison and search leads", async () => {
+  const off = J(await staff("GET /website")); assert.equal(off.connected, false); assert.equal(off.site, "sc-domain:familytransitionsinc.com");
+  globalThis.GOOGLE_ON = true;
+  (await import("../src/google.mjs")).resetGoogleCache();
+  const w = J(await staff("GET /website", { qs: { days: "28" } }));
+  assert.equal(w.connected, true, JSON.stringify(w)); assert.equal(w.report.totals.clicks, 30); assert.equal(w.report.totals.impressions, 1000);
+  assert.equal(Math.round(w.report.totals.position * 10), 96); assert.equal(w.report.queries[0].key, "intensive in home richmond va");
+  assert.ok(gscCalls[0].includes("sc-domain%3Afamilytransitionsinc.com"));
+  assert.equal(typeof w.leads.google, "number");
+  const n = gscCalls.length; await staff("GET /website", { qs: { days: "28" } }); assert.equal(gscCalls.length, n); // cached
 });
 console.log(`\n${pass} test groups passed`);

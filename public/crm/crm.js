@@ -93,7 +93,7 @@
     $(".tabs").hidden = true; $(".me").hidden = true; $("#gate").hidden = false;
     if (msg) $("#gate-msg").textContent = msg;
   }
-  var LOADERS = { today: loadToday, leads: loadLeads, inbox: loadInbox, partners: loadPartners, reports: loadReports, campaigns: setupCampaigns, team: loadTeam };
+  var LOADERS = { today: loadToday, leads: loadLeads, inbox: loadInbox, partners: loadPartners, reports: loadReports, website: loadWebsite, campaigns: setupCampaigns, team: loadTeam };
   function go(view, keepHash) {
     if (!LOADERS[view]) view = "today";
     state.view = view;
@@ -425,6 +425,67 @@
     }).catch(fail(root));
   }
 
+
+  // ---------- website (Google Search Console) ----------
+  var wdays = 28;
+  function fmtN(n) { return n >= 10000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1) + "k" : Math.round(n).toLocaleString(); }
+  function pct(x) { return (x * 100).toFixed(1) + "%"; }
+  function change(cur, prev, lowerIsBetter, asPoints) {
+    if (prev == null || cur == null || (!prev && !asPoints)) return h("span", { class: "chg flat" }, "no earlier data");
+    var d = asPoints ? cur - prev : (cur - prev) / prev, good = lowerIsBetter ? d < 0 : d > 0;
+    if (Math.abs(d) < (asPoints ? 0.05 : 0.005)) return h("span", { class: "chg flat" }, "about the same");
+    var txt = asPoints ? (d > 0 ? "▲ " : "▼ ") + Math.abs(d).toFixed(1) : (d > 0 ? "▲ " : "▼ ") + Math.round(Math.abs(d) * 100) + "%";
+    return h("span", { class: "chg " + (good ? "up" : "down") }, txt + " vs previous " + wdays + " days");
+  }
+  function loadWebsite() {
+    var root = clear($("#website")); root.appendChild(h("p", { class: "muted", text: "Loading Google Search data…" }));
+    $$("#wdays button").forEach(function (b) { b.classList.toggle("on", Number(b.dataset.d) === wdays); });
+    api("GET", "/website?days=" + wdays).then(function (w) {
+      clear(root);
+      if (!w.connected) { root.appendChild(websiteSetup(w)); return; }
+      var r = w.report, T = r.totals, P = r.previousTotals;
+      root.appendChild(h("div", { class: "kpis" },
+        h("div", { class: "kpi" }, h("b", {}, fmtN(T.clicks)), h("span", {}, "Clicks from Google"), change(T.clicks, P.clicks)),
+        h("div", { class: "kpi" }, h("b", {}, fmtN(T.impressions)), h("span", {}, "Times shown in Google"), change(T.impressions, P.impressions)),
+        h("div", { class: "kpi" }, h("b", {}, pct(T.ctr)), h("span", {}, "Click-through rate"), change(T.ctr * 100, P.impressions ? P.ctr * 100 : null, false, true)),
+        h("div", { class: "kpi" }, h("b", {}, T.position ? T.position.toFixed(1) : "—"), h("span", {}, "Average position (lower is better)"), change(T.position, P.position, true, true)),
+        h("div", { class: "kpi" }, h("b", {}, String(w.leads.google)), h("span", {}, "Leads from Google search")),
+        h("div", { class: "kpi" }, h("b", {}, String(w.leads.ai)), h("span", {}, "Leads from AI assistants"))));
+      var max = Math.max.apply(null, r.daily.map(function (d) { return d.clicks; }).concat(1));
+      var chart = h("div", { class: "chart", role: "img", "aria-label": "Clicks from Google per day" });
+      r.daily.forEach(function (d) {
+        var b = h("div", { class: "b", tabindex: "0" }, h("span", { class: "tip" }, new Date(d.date + "T12:00").toLocaleDateString([], { month: "short", day: "numeric" }) + ": " + d.clicks + " clicks, " + fmtN(d.impressions) + " impressions"));
+        b.style.height = (d.clicks / max * 100) + "%"; chart.appendChild(b);
+      });
+      var fmtD = function (s) { return new Date(s + "T12:00").toLocaleDateString([], { month: "short", day: "numeric" }); };
+      var tbl = function (title, rows, label, fmtKey) {
+        return h("div", { class: "panel" }, h("h3", {}, title), rows.length ? h("table", { class: "t" },
+          h("thead", {}, h("tr", {}, h("th", {}, label), h("th", { class: "n" }, "Clicks"), h("th", { class: "n" }, "Shown"), h("th", { class: "n" }, "CTR"), h("th", { class: "n" }, "Position"))),
+          h("tbody", {}, rows.map(function (x) { return h("tr", {}, h("td", { class: "q" }, fmtKey(x.key)), h("td", { class: "n" }, fmtN(x.clicks)), h("td", { class: "n" }, fmtN(x.impressions)), h("td", { class: "n" }, pct(x.ctr)), h("td", { class: "n" }, x.position.toFixed(1))); })))
+          : h("p", { class: "muted", text: "No data for this period." }));
+      };
+      var path = function (u) { try { return new URL(u).pathname; } catch (e) { return u; } };
+      var dev = { MOBILE: "Phone", DESKTOP: "Computer", TABLET: "Tablet" };
+      root.appendChild(h("div", { class: "rgrid" },
+        h("div", { class: "panel wide" }, h("h3", {}, "Clicks from Google per day"), chart, h("div", { class: "axis" }, h("span", {}, r.daily[0] ? fmtD(r.daily[0].date) : ""), h("span", {}, "peak " + max + "/day"), h("span", {}, r.daily.length ? fmtD(r.daily[r.daily.length - 1].date) : ""))),
+        tbl("Top searches", r.queries, "What people searched", function (k) { return k; }),
+        tbl("Top pages", r.pages, "Page", path),
+        tbl("Devices", r.devices, "Device", function (k) { return dev[k] || k; })));
+      root.appendChild(h("p", { class: "muted small", text: "Google Search data for " + fmtD(r.range.startDate) + " – " + fmtD(r.range.endDate) + " (Google runs about 3 days behind). Compared with " + fmtD(r.previous.startDate) + " – " + fmtD(r.previous.endDate) + ". Refreshed every 6 hours; last " + when(r.cachedAt) + ". Some searches are hidden by Google for privacy, so the top lists don't add up to the totals." }));
+    }).catch(fail(root));
+  }
+  function websiteSetup(w) {
+    var code = function (t) { return h("code", {}, t); };
+    return h("div", { class: "panel narrow setup" }, h("h3", {}, "Connect Google Search Console"),
+      w.problem ? h("p", { class: "err", text: w.problem }) : h("p", { class: "muted", text: "One-time setup. The CRM reads Search Console with its own read-only Google account, so nobody has to share a password." }),
+      h("ol", {},
+        h("li", {}, "In Google Cloud (console.cloud.google.com), create a project named ", code("FTI CRM"), " and turn on the ", h("b", {}, "Google Search Console API"), "."),
+        h("li", {}, "Under IAM & Admin → Service Accounts, create one named ", code("fti-crm-search"), " (no roles needed). Open it → Keys → Add key → JSON. A key file downloads."),
+        h("li", {}, "In AWS Secrets Manager (N. Virginia), open ", code("fti-crm-dev/google"), " → Retrieve secret value → Edit → Plaintext, and paste the whole key file. Then delete the downloaded file."),
+        h("li", {}, "In Search Console for ", code(w.site), ", go to Settings → Users and permissions → Add user. Enter the service account's email", w.serviceAccount ? [" (", code(w.serviceAccount), ")"] : " (it ends in .iam.gserviceaccount.com)", " with ", h("b", {}, "Restricted"), " permission."),
+        h("li", {}, "Come back here and refresh. Data appears within a minute or two.")));
+  }
+
   // ---------- campaigns: sequences + one-time ----------
   var camp = { confirm: false, ready: false };
   function setupCampaigns() {
@@ -591,6 +652,7 @@
   $("#addpartner").addEventListener("click", function () { openPartner("new"); });
   $("#mine").addEventListener("change", loadToday);
   $("#days").addEventListener("change", loadReports);
+  $$("#wdays button").forEach(function (b) { b.addEventListener("click", function () { wdays = Number(b.dataset.d); loadWebsite(); }); });
   $("#aud-date").addEventListener("change", loadAudit);
   $("#export").addEventListener("click", function () {
     api("GET", "/export?pipeline=" + state.pipe).then(function (r) {
@@ -753,6 +815,18 @@
       r.bySource = { "Google (organic)": { leads: 31, won: 9 }, School: { leads: 14, won: 6 }, "Social worker": { leads: 12, won: 7 }, "Word of mouth": { leads: 11, won: 5 }, "Doctor or clinician": { leads: 9, won: 4 }, Radio: { leads: 6, won: 1 }, "AI assistant": { leads: 5, won: 2 }, "Probation officer": { leads: 3, won: 1 } };
       Object.keys(P).forEach(function (p2) { r.statusByPipeline[p2] = {}; P[p2].forEach(function (s3, i) { r.statusByPipeline[p2][s3] = [9, 6, 4, 3, 1, 1][i] * (p2 === "client" ? 3 : 1); }); });
       return ok(r);
+    }
+    if (base === "/website") {
+      var nd = Number(q.split("=")[1]) || 28, daily = [], end = new Date(Date.now() - 3 * 864e5);
+      for (var di = nd - 1; di >= 0; di--) { var dd = new Date(end - di * 864e5); daily.push({ date: dd.toISOString().slice(0, 10), clicks: Math.round(9 + 6 * Math.sin(di / 3) + (nd - di) / 6 + (dd.getDay() % 6 ? 3 : -4)), impressions: Math.round(420 + 90 * Math.cos(di / 4) + (nd - di) * 2) }); }
+      var tc = daily.reduce(function (a, x) { return a + x.clicks; }, 0), ti = daily.reduce(function (a, x) { return a + x.impressions; }, 0);
+      var qrow = function (k, c, i, pos) { return { key: k, clicks: c, impressions: i, ctr: c / i, position: pos }; };
+      return ok({ connected: true, site: "sc-domain:familytransitionsinc.com", days: nd, leads: { google: Math.round(nd / 4), ai: Math.max(1, Math.round(nd / 14)), total: nd },
+        report: { range: { startDate: daily[0].date, endDate: daily[daily.length - 1].date }, previous: { startDate: new Date(end - (2 * nd - 1) * 864e5).toISOString().slice(0, 10), endDate: new Date(end - nd * 864e5).toISOString().slice(0, 10) },
+          totals: { clicks: tc, impressions: ti, ctr: tc / ti, position: 14.2 }, previousTotals: { clicks: Math.round(tc * 0.82), impressions: Math.round(ti * 0.9), ctr: tc * 0.82 / (ti * 0.9), position: 16.8 }, daily: daily, cachedAt: new Date().toISOString(),
+          queries: [qrow("family transitions inc", 61, 140, 1.2), qrow("intensive in home services richmond va", 18, 610, 7.4), qrow("sponsored residential provider virginia", 11, 380, 9.1), qrow("dd day support petersburg va", 9, 150, 4.3), qrow("mental health skill building chesterfield", 6, 290, 11.6), qrow("family therapy north chesterfield", 4, 520, 18.2)],
+          pages: [qrow("https://familytransitionsinc.com/", 88, 2100, 6.1), qrow("https://familytransitionsinc.com/services/intensive-in-home/", 24, 1300, 9.8), qrow("https://familytransitionsinc.com/become-a-provider/", 15, 700, 10.4), qrow("https://familytransitionsinc.com/services/dd-day-support/", 11, 260, 5.2)],
+          devices: [qrow("MOBILE", Math.round(tc * 0.64), Math.round(ti * 0.6), 13.1), qrow("DESKTOP", Math.round(tc * 0.32), Math.round(ti * 0.36), 15.6), qrow("TABLET", Math.round(tc * 0.04), Math.round(ti * 0.04), 14.9)] } });
     }
     if (base === "/sequences" && method === "GET") return ok({ sequences: D.seqs });
     if (base === "/sequences" && method === "POST") { if (body.starters) return ok({ sequences: D.seqs }); if (!body.name) return no("Give the sequence a name."); var ns = Object.assign({ id: "s" + Date.now() }, body); ns.steps = ns.steps.map(function (st) { return Object.assign({}, st, { day: Number(st.day) }); }); D.seqs.push(ns); return ok({ sequence: ns }); }

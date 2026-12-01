@@ -41,6 +41,10 @@ visitor's browser and AWS, so Cloudflare never holds them.
 - **Referral partners**: organizations from the referral form with referral and enrollment counts, contacts and notes.
 - **Roles**: Admin, Intake (clients, referrals, providers) and HR (applicants), managed on the Team page; `CRM_ADMIN_EMAILS`
   (or `CRM_NOTIFY_EMAIL`) are always admins. The Team page also shows the access log and imports HubSpot CSV exports.
+- **Website tab**: Google Search Console clicks, impressions, click-through rate and average position (with change vs the
+  previous period), top searches, top pages and devices, next to leads from Google search and AI assistants. Connect it
+  once: Google Cloud service account (Search Console API on, JSON key) → paste the key into `fti-crm-<stage>/google` in
+  Secrets Manager → add the service account email to Search Console as a Restricted user. Cached 6 hours.
 - **Website quiz** at `/which-service/` recommends a program and captures a call-back request.
 - **HIPAA safeguards**: MFA-required staff sign-in, 30-minute idle sign-out, audit log of every view,
   change, message and export, encryption at rest and in transit, no personal details in alert emails.
