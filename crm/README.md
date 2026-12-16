@@ -47,6 +47,14 @@ visitor's browser and AWS, so Cloudflare never holds them.
   once: Google Cloud service account (Search Console API and Analytics Data API on, JSON key) → paste the key into
   `fti-crm-<stage>/google` in Secrets Manager → add the service account email to Search Console (Restricted) and to
   Analytics property 368599167 (Viewer). Cached 6 hours.
+- **Email designs** (Campaigns → Email designs): a block editor like HubSpot's. Logo, heading, rich text, image,
+  button, YouTube video (thumbnail + play button), image beside text, divider, spacer and social links; live desktop/phone
+  preview where clicking a block selects it; drag to reorder, undo/redo, theme colors and font, personalization
+  ({first_name} etc.), test send to yourself, and five starter layouts. Designs are used by one-time sends and sequence
+  steps. Pictures upload to a public bucket (`EmailImagesBucket`, pictures only); FTI's logo and email photos live in
+  `public/assets/email/`. One renderer (`crm/src/email-render.cjs`, copied to `public/crm/email-render.js`) builds both the
+  preview and the sent email, so what you see is what goes out. Every email carries FTI's address; marketing sends add an
+  unsubscribe link. `SITE_URL` is the first `SiteOrigins` entry: put the real domain first at go-live.
 - **Website quiz** at `/which-service/` recommends a program and captures a call-back request.
 - **HIPAA safeguards**: MFA-required staff sign-in, 30-minute idle sign-out, audit log of every view,
   change, message and export, encryption at rest and in transit, no personal details in alert emails.

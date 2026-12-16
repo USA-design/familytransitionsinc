@@ -528,19 +528,25 @@
       camp.ready = true;
       $$("#campseg button").forEach(function (b) { b.addEventListener("click", function () {
         $$("#campseg button").forEach(function (x) { x.classList.toggle("on", x === b); });
-        $("#camp-seqs").hidden = b.dataset.c !== "seqs"; $("#camp-once").hidden = b.dataset.c !== "once";
+        $("#camp-seqs").hidden = b.dataset.c !== "seqs"; $("#camp-once").hidden = b.dataset.c !== "once"; $("#camp-designs").hidden = b.dataset.c !== "designs";
       }); });
       var pipe = $("#c-pipe");
       [["client", "Referral partners (opted in)"], ["provider", "Provider prospects (opted in)"], ["applicant", "Job applicants (opted in)"]].forEach(function (x) { pipe.appendChild(h("option", { value: x[0] }, x[1])); });
       pipe.addEventListener("change", function () { renderStatuses(); resetSend(); });
-      $("#c-channel").addEventListener("change", function () { $("#c-subject-wrap").hidden = $("#c-channel").value === "sms"; resetSend(); });
+      var syncContent = function () {
+        var sms = $("#c-channel").value === "sms", design = !sms && !!$("#c-content").value;
+        $("#c-subject-wrap").hidden = sms; $("#c-content-wrap").hidden = sms; $("#c-text-wrap").hidden = design;
+        $("#c-subject").placeholder = design ? "Leave blank to use the design's subject" : ""; resetSend();
+      };
+      $("#c-channel").addEventListener("change", syncContent); $("#c-content").addEventListener("change", syncContent);
+      $("#newemail").addEventListener("click", pickStarter);
       $("#c-send").addEventListener("click", sendCampaign);
       ["#c-text", "#c-subject"].forEach(function (s) { $(s).addEventListener("input", resetSend); });
       $("#newseq").addEventListener("click", function () { editSequence(null); });
       $("#starters").addEventListener("click", function () { api("POST", "/sequences", { starters: true }).then(function () { loadSequences(); banner("Added 2 starter sequences (turned off). Review and turn them on."); }).catch(fail()); });
       renderStatuses();
     }
-    loadSequences();
+    loadSequences(); loadDesigns();
   }
   function loadSequences() {
     var root = clear($("#seqs")); root.appendChild(h("p", { class: "muted", text: "Loading…" }));
@@ -552,7 +558,7 @@
         root.appendChild(h("div", { class: "seq" },
           h("div", { class: "actions" }, h("h3", { class: "grow" }, s.name), h("span", { class: "tag " + (s.active ? "ok" : "") }, s.active ? "On" : "Off")),
           h("div", { class: "muted small" }, PIPE_NAMES[s.pipeline] + " · " + (s.kind === "marketing" ? "Marketing (opt-in only)" : "Follow-up") + (s.autoForms.length ? " · starts automatically on new " + s.autoForms.map(function (f) { return FORM_NAMES[f] || f; }).join(", ") + " leads" : " · started by staff")),
-          h("ol", {}, s.steps.map(function (st) { return h("li", {}, "Day " + st.day + " · " + (st.channel === "sms" ? "Text" : "Email: " + st.subject)); })),
+          h("ol", {}, s.steps.map(function (st) { var dn = st.emailId && (conf.emails || []).find(function (x) { return x.id === st.emailId; }); return h("li", {}, "Day " + st.day + " · " + (st.channel === "sms" ? "Text" : st.emailId ? "Email design: " + (dn ? dn.name : "(deleted)") : "Email: " + st.subject)); })),
           h("div", { class: "actions" }, h("span", { class: "grow" }),
             h("button", { class: "btn line", onclick: function () { api("PUT", "/sequences/" + s.id, Object.assign({}, s, { active: !s.active })).then(loadSequences).catch(fail()); } }, s.active ? "Turn off" : "Turn on"),
             h("button", { class: "btn", onclick: function () { editSequence(s); } }, "Edit"))));
@@ -573,13 +579,19 @@
     var rows = [];
     var addBtn = h("button", { class: "btn line", type: "button", onclick: function () { addStep({ day: rows.length ? Number(rows[rows.length - 1].get().day) + 3 : 0, channel: "email" }); } }, "+ Add step");
     var addStep = function (st) {
-      var day = h("input", { type: "number", min: "0", max: "365", value: String(st.day) }), ch = h("select", {}, h("option", { value: "email", selected: st.channel === "email" }, "Email"), h("option", { value: "sms", selected: st.channel === "sms" }, "Text"));
+      var mode = st.channel === "sms" ? "sms" : st.emailId ? "design" : "email";
+      var day = h("input", { type: "number", min: "0", max: "365", value: String(st.day) }), ch = h("select", {}, h("option", { value: "email", selected: mode === "email" }, "Email (plain)"),
+        h("option", { value: "design", selected: mode === "design" }, "Email design"), h("option", { value: "sms", selected: mode === "sms" }, "Text"));
       var subj = h("input", { value: st.subject || "", placeholder: "Email subject" }), text = h("textarea", { rows: "4", placeholder: "Hi {first_name}," }); text.value = st.text || "";
+      var pick = h("select", { class: "design-pick", "data-v": st.emailId || "" }, (conf.emails || []).map(function (d) { return h("option", { value: d.id, selected: d.id === st.emailId }, d.name); }));
+      var pickWrap = h("label", {}, "Email design", pick, (conf.emails || []).length ? null : h("span", { class: "muted small" }, "No designs yet. Make one under Campaigns → Email designs."));
       var subjWrap = h("label", {}, "Subject", subj);
-      var row = h("div", { class: "step" }, h("div", { class: "row3" }, h("label", {}, "Day", day), h("label", {}, "Send by", ch), subjWrap), text,
+      var row = h("div", { class: "step" }, h("div", { class: "row3" }, h("label", {}, "Day", day), h("label", {}, "Send by", ch), subjWrap), pickWrap, text,
         h("div", { class: "actions" }, h("span", { class: "grow" }), h("button", { class: "link dark", type: "button", onclick: function () { row.remove(); rows = rows.filter(function (r) { return r.row !== row; }); } }, "Remove step")));
-      var sync = function () { subjWrap.hidden = ch.value === "sms"; }; ch.addEventListener("change", sync); sync();
-      rows.push({ row: row, get: function () { return { day: day.value, channel: ch.value, subject: subj.value, text: text.value }; } });
+      var sync = function () { subjWrap.hidden = ch.value === "sms"; pickWrap.hidden = ch.value !== "design"; text.hidden = ch.value === "design"; subj.placeholder = ch.value === "design" ? "Blank = the design's subject" : "Email subject"; };
+      ch.addEventListener("change", sync); sync();
+      rows.push({ row: row, get: function () { return ch.value === "design" ? { day: day.value, channel: "email", subject: subj.value, text: "", emailId: pick.value }
+        : { day: day.value, channel: ch.value, subject: subj.value, text: text.value }; } });
       steps.insertBefore(row, addBtn);
     };
     steps.appendChild(addBtn); s.steps.forEach(addStep);
@@ -604,6 +616,7 @@
   function resetSend() { camp.confirm = false; $("#c-send").textContent = "Check recipients"; $("#c-send").classList.remove("danger"); $("#c-count").textContent = ""; }
   function campBody(dry) {
     return { channel: $("#c-channel").value, pipeline: $("#c-pipe").value, subject: $("#c-subject").value, text: $("#c-text").value, dryRun: dry,
+      emailId: $("#c-channel").value === "email" ? $("#c-content").value || undefined : undefined,
       statuses: $$("#c-statuses input:checked").map(function (i) { return i.value; }) };
   }
   function sendCampaign() {
@@ -618,6 +631,285 @@
     api("POST", "/campaigns", campBody(false)).then(function (r) {
       $("#c-result").textContent = "Sent to " + r.sent + "." + (r.failed.length ? " " + r.failed.length + " failed." : ""); resetSend();
     }).catch(function (e) { $("#c-result").textContent = e.message; }).then(function () { btn.disabled = false; });
+  }
+
+  // ---------- email designs: list + block editor ----------
+  var E = window.FTIEmail;
+  var BLOCK_NAMES = { logo: "Logo", heading: "Heading", text: "Text", image: "Image", button: "Button", video: "Video", imagetext: "Image + text", divider: "Divider", spacer: "Spacer", social: "Social links" };
+  var ICON_PATHS = {
+    logo: "M4 20V9l8-5 8 5v11H4z M9 20v-6h6v6", heading: "M6 4v16 M18 4v16 M6 12h12", text: "M4 6h16 M4 10h16 M4 14h10 M4 18h13",
+    image: "M3 5h18v14H3z M3 16l5-5 4 4 3-3 6 6 M15.5 9.5a1.5 1.5 0 1 0 0-.1", button: "M3 8h18v8H3z M8 12h8", video: "M3 6h18v12H3z M10 9l5 3-5 3z",
+    imagetext: "M3 6h8v12H3z M14 8h7 M14 12h7 M14 16h5", divider: "M3 12h18 M8 7h8 M8 17h8", spacer: "M12 3v18 M8 7l4-4 4 4 M8 17l4 4 4-4", social: "M7 12a3 3 0 1 0 0-.1 M17 6a3 3 0 1 0 0-.1 M17 18a3 3 0 1 0 0-.1 M9.6 10.6l4.8-3 M9.6 13.4l4.8 3",
+  };
+  function icon(name) {
+    var NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg"), p = document.createElementNS(NS, "path");
+    s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("width", "22"); s.setAttribute("height", "22"); s.setAttribute("aria-hidden", "true");
+    p.setAttribute("d", ICON_PATHS[name] || ""); p.setAttribute("fill", "none"); p.setAttribute("stroke", "currentColor"); p.setAttribute("stroke-width", "1.6"); p.setAttribute("stroke-linecap", "round"); p.setAttribute("stroke-linejoin", "round");
+    s.appendChild(p); return s;
+  }
+  var SAMPLE = { first_name: "Alex", name: "Alex Morgan", phone: "(804) 745-5101", review_link: "https://g.page/r/your-review-link" };
+  var ORG_LINE = "Family Transitions, Inc. · 620 Moorefield Park Dr, Suite 218, North Chesterfield, VA 23236 · (804) 745-5101";
+  function newBlock(type) {
+    var site = (conf && conf.siteUrl) || "https://familytransitionsinc.com";
+    return {
+      logo: { type: "logo", src: site + "/assets/email/fti-logo.png", width: 180, align: "center", href: site + "/" },
+      heading: { type: "heading", text: "A clear, friendly headline", level: "1", align: "left" },
+      text: { type: "text", html: "<p>Hi {first_name},</p><p>Write your message here.</p>", align: "left" },
+      image: { type: "image", src: "", alt: "", width: 100, align: "center", round: true },
+      button: { type: "button", label: "Learn more", href: site + "/", align: "center", color: "", textColor: "#FFFFFF" },
+      video: { type: "video", url: "", caption: "Watch the video" },
+      imagetext: { type: "imagetext", src: "", alt: "", side: "left", html: "<p><strong>A short title</strong></p><p>A sentence or two about it.</p>" },
+      divider: { type: "divider", color: "#E2E8F0", thickness: 1 }, spacer: { type: "spacer", height: 24 },
+      social: { type: "social", facebook: "https://www.facebook.com/", instagram: "", linkedin: "", youtube: "", x: "", align: "center" },
+    }[type];
+  }
+
+  function loadDesigns() {
+    var root = clear($("#designs")); root.appendChild(h("p", { class: "muted", text: "Loading…" }));
+    return api("GET", "/emails").then(function (o) {
+      clear(root); conf.emails = o.emails; conf.starters = o.starters; fillDesignPickers();
+      if (!o.emails.length) root.appendChild(h("div", { class: "empty" }, h("p", { class: "muted", text: "No email designs yet." }), h("button", { class: "btn", onclick: pickStarter }, "Create your first email")));
+      o.emails.forEach(function (d) {
+        root.appendChild(h("div", { class: "seq dcard" },
+          h("h3", {}, d.name), h("div", { class: "muted small" }, d.subject ? "Subject: " + d.subject : "No subject yet"),
+          h("div", { class: "muted small" }, d.blocks + " blocks · edited " + ago(d.updatedAt) + (d.updatedBy ? " by " + d.updatedBy.split("@")[0] : "")),
+          h("div", { class: "actions" }, h("span", { class: "grow" }),
+            h("button", { class: "link dark", onclick: function () { if (confirm('Delete "' + d.name + '"?')) api("DELETE", "/emails/" + d.id).then(loadDesigns).catch(fail()); } }, "Delete"),
+            h("button", { class: "btn line", onclick: function () { api("POST", "/emails", { copyOf: d.id }).then(function () { loadDesigns(); banner("Copy made."); }).catch(fail()); } }, "Duplicate"),
+            h("button", { class: "btn", onclick: function () { api("GET", "/emails/" + d.id).then(function (r) { openEditor(r.email); }).catch(fail()); } }, "Edit"))));
+      });
+    }).catch(fail(root));
+  }
+  function fillDesignPickers() {
+    $$("select.design-pick").forEach(function (sel) {
+      var v = sel.value || sel.getAttribute("data-v") || ""; clear(sel);
+      if (sel.id === "c-content") sel.appendChild(h("option", { value: "" }, "Plain message"));
+      (conf.emails || []).forEach(function (d) { sel.appendChild(h("option", { value: d.id, selected: d.id === v }, d.name)); });
+      if (sel.id === "c-content") sel.value = v; sel.dispatchEvent(new Event("change"));
+    });
+  }
+  function pickStarter() {
+    var body = openDrawer("New email");
+    body.appendChild(h("p", { class: "muted", text: "Start from a layout. You can change everything." }));
+    var grid = h("div", { class: "starters" }); body.appendChild(grid);
+    (conf.starters || []).forEach(function (s) {
+      grid.appendChild(h("button", { class: "starter", onclick: function () {
+        api("POST", "/emails", { starter: s.id }).then(function (r) { closeDrawer(); loadDesigns(); openEditor(r.email); }).catch(fail());
+      } }, h("strong", {}, s.label), h("span", { class: "muted small" }, s.description)));
+    });
+  }
+
+  var ED = null;
+  function openEditor(design) {
+    if (ED) return;
+    ED = { d: JSON.parse(JSON.stringify(E.cleanDesign(design))), id: design.id, sel: -1, hist: [], fut: [], dirty: false, lastPush: 0, tab: "add", mobile: false };
+    var frame = h("iframe", { src: "/email-preview/", title: "Email preview", class: "edframe" });
+    var name = h("input", { class: "edname", value: ED.d.name, "aria-label": "Email name", oninput: function () { change(function (d) { d.name = name.value; }, true); } });
+    var subj = h("input", { value: ED.d.subject, maxlength: "150", oninput: function () { change(function (d) { d.subject = subj.value; }, true); } });
+    var pre = h("input", { value: ED.d.preheader, maxlength: "200", placeholder: "Shows next to the subject in the inbox", oninput: function () { change(function (d) { d.preheader = pre.value; }, true); } });
+    var status = h("span", { class: "edstatus muted small" });
+    var undoB = h("button", { class: "btn line", title: "Undo", onclick: undo }, "Undo"), redoB = h("button", { class: "btn line", title: "Redo", onclick: redo }, "Redo");
+    var view = h("div", { class: "seg" }, h("button", { class: "on", onclick: function (e) { setMobile(false, e.currentTarget); } }, "Desktop"), h("button", { onclick: function (e) { setMobile(true, e.currentTarget); } }, "Mobile"));
+    var tabs = h("div", { class: "seg edtabs" }, ["add", "edit", "style"].map(function (t) { return h("button", { "data-t": t, onclick: function () { showTab(t); } }, { add: "Add", edit: "Edit", style: "Style" }[t]); }));
+    var panel = h("div", { class: "edpanel-body" });
+    var wrap = h("div", { class: "edcanvas" }, frame);
+    var root = h("div", { class: "ed", role: "dialog", "aria-label": "Email editor" },
+      h("div", { class: "edtop" }, h("button", { class: "btn line", onclick: closeEditor }, "← Back"), name, h("span", { class: "grow" }), status, undoB, redoB, view,
+        h("button", { class: "btn line", onclick: sendTest }, "Send test"), h("button", { class: "btn", onclick: save }, "Save")),
+      h("div", { class: "edmeta" }, h("label", {}, "Subject line", subj), h("label", {}, "Preview text", pre),
+        h("p", { class: "muted small" }, "Personalize with {first_name}. Every email gets FTI's address at the bottom; marketing sends add an unsubscribe link.")),
+      h("div", { class: "edbody" }, h("div", { class: "edpanel" }, tabs, panel), wrap));
+    document.body.appendChild(root); document.body.classList.add("noscroll");
+    ED.root = root; ED.frame = frame; ED.panel = panel; ED.tabs = tabs; ED.status = status; ED.undoB = undoB; ED.redoB = redoB; ED.view = view; ED.wrap = wrap;
+    ED.onMsg = function (e) {
+      if (!ED || e.source !== frame.contentWindow || e.origin !== location.origin) return;
+      var m = e.data || {};
+      if (m.type === "ready") paint();
+      if (m.type === "select") { ED.sel = typeof m.i === "number" ? m.i : -1; showTab(ED.sel >= 0 ? "edit" : ED.tab === "edit" ? "add" : ED.tab); paint(); }
+    };
+    window.addEventListener("message", ED.onMsg);
+    ED.beforeUnload = function (e) { if (ED && ED.dirty) { e.preventDefault(); e.returnValue = ""; } };
+    window.addEventListener("beforeunload", ED.beforeUnload);
+    showTab("add"); syncButtons();
+  }
+  function closeEditor() {
+    if (ED.dirty && !confirm("You have unsaved changes. Leave without saving?")) return;
+    window.removeEventListener("message", ED.onMsg); window.removeEventListener("beforeunload", ED.beforeUnload);
+    ED.root.remove(); document.body.classList.remove("noscroll"); ED = null; loadDesigns();
+  }
+  function setMobile(on, btn) { ED.mobile = on; ED.wrap.classList.toggle("mobile", on); $$(".ed .edtop .seg button").forEach(function (b) { b.classList.toggle("on", b === btn); }); }
+  var paintT;
+  function paint() {
+    clearTimeout(paintT);
+    paintT = setTimeout(function () {
+      if (!ED || !ED.frame.contentWindow) return;
+      var r = E.render(ED.d, { vars: SAMPLE, footer: { org: ORG_LINE, reason: "You're receiving this because you asked for updates from Family Transitions.", unsubUrl: "https://example.org/unsubscribe" }, edit: true });
+      ED.frame.contentWindow.postMessage({ type: "render", html: r.html, sel: ED.sel }, location.origin);
+    }, 80);
+  }
+  // Every edit goes through change(): snapshot for undo (typing is grouped), mark unsaved, repaint the preview.
+  function change(fn, quiet) {
+    var t = Date.now();
+    if (t - ED.lastPush > 900) { ED.hist.push(JSON.stringify({ d: ED.d, sel: ED.sel })); if (ED.hist.length > 80) ED.hist.shift(); ED.fut = []; }
+    ED.lastPush = t; fn(ED.d); ED.dirty = true; ED.status.textContent = "Unsaved changes"; syncButtons(); paint();
+    if (!quiet) renderPanel();
+  }
+  function undo() { if (!ED.hist.length) return; ED.fut.push(JSON.stringify({ d: ED.d, sel: ED.sel })); var s = JSON.parse(ED.hist.pop()); ED.d = s.d; ED.sel = s.sel; ED.lastPush = 0; afterJump(); }
+  function redo() { if (!ED.fut.length) return; ED.hist.push(JSON.stringify({ d: ED.d, sel: ED.sel })); var s = JSON.parse(ED.fut.pop()); ED.d = s.d; ED.sel = s.sel; ED.lastPush = 0; afterJump(); }
+  function afterJump() {
+    ED.dirty = true; ED.status.textContent = "Unsaved changes";
+    var top = ED.root.querySelector(".edtop .edname"); top.value = ED.d.name;
+    var meta = ED.root.querySelectorAll(".edmeta input"); meta[0].value = ED.d.subject; meta[1].value = ED.d.preheader;
+    syncButtons(); paint(); renderPanel();
+  }
+  function syncButtons() { ED.undoB.disabled = !ED.hist.length; ED.redoB.disabled = !ED.fut.length; }
+  function showTab(t) { ED.tab = t; $$(".edtabs button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-t") === t); }); renderPanel(); }
+  function select(i) { ED.sel = i; showTab(i >= 0 ? "edit" : "add"); paint(); }
+  function save() {
+    var d = Object.assign({}, ED.d);
+    ED.status.textContent = "Saving…";
+    (ED.id ? api("PUT", "/emails/" + ED.id, d) : api("POST", "/emails", d)).then(function (r) {
+      if (!ED) return; ED.id = r.email.id; ED.dirty = false; ED.status.textContent = "Saved " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }).catch(function (e) { if (ED) ED.status.textContent = e.message; });
+  }
+  function sendTest() {
+    ED.status.textContent = "Sending test…";
+    api("POST", "/emails/test", { design: ED.d }).then(function (r) { if (ED) ED.status.textContent = "Test sent to " + r.sentTo; }).catch(function (e) { if (ED) ED.status.textContent = e.message; });
+  }
+
+  function renderPanel() {
+    var p = clear(ED.panel);
+    if (ED.tab === "add") return addPanel(p);
+    if (ED.tab === "style") return stylePanel(p);
+    var b = ED.d.blocks[ED.sel];
+    if (!b) { p.appendChild(h("p", { class: "muted", text: "Click a block in the email to edit it, or add one from the Add tab." })); return; }
+    var i = ED.sel, n = ED.d.blocks.length;
+    p.appendChild(h("div", { class: "edhead" }, icon(b.type), h("strong", { class: "grow" }, BLOCK_NAMES[b.type]),
+      h("button", { class: "iconbtn", title: "Move up", "aria-label": "Move up", disabled: i === 0, onclick: function () { move(i, -1); } }, "↑"),
+      h("button", { class: "iconbtn", title: "Move down", "aria-label": "Move down", disabled: i === n - 1, onclick: function () { move(i, 1); } }, "↓"),
+      h("button", { class: "iconbtn", title: "Duplicate", "aria-label": "Duplicate", onclick: function () { change(function (d) { d.blocks.splice(i + 1, 0, JSON.parse(JSON.stringify(b))); }); select(i + 1); } }, "⧉"),
+      h("button", { class: "iconbtn danger", title: "Delete", "aria-label": "Delete block", onclick: function () { change(function (d) { d.blocks.splice(i, 1); }); select(-1); } }, "✕")));
+    var F = fields(b);
+    ({
+      logo: function () { F.image("Logo picture", "src"); F.range("Width", "width", 60, 400, "px"); F.align(); F.url("Link", "href"); },
+      heading: function () { F.text("Headline", "text"); F.select("Size", "level", [["1", "Large"], ["2", "Medium"]]); F.align(); },
+      text: function () { F.rich("html"); F.align(); },
+      image: function () { F.image("Picture", "src"); F.text("Description for screen readers", "alt"); F.range("Width", "width", 20, 100, "%"); F.align(); F.check("Rounded corners", "round"); F.url("Link (optional)", "href"); },
+      button: function () { F.text("Button text", "label"); F.url("Link", "href"); F.color("Button color", "color", ED.d.style.accent); F.color("Text color", "textColor", "#FFFFFF"); F.align(); F.check("Full width", "full"); },
+      video: function () { F.text("YouTube link", "url", "https://www.youtube.com/watch?v=…"); F.text("Button text", "caption"); p.appendChild(h("p", { class: "muted small", text: "Email apps can't play video, so this shows the video's thumbnail and a play button that opens YouTube." })); },
+      imagetext: function () { F.image("Picture", "src"); F.text("Description for screen readers", "alt"); F.select("Picture side", "side", [["left", "Left"], ["right", "Right"]]); F.rich("html"); F.url("Picture link (optional)", "href"); },
+      divider: function () { F.color("Color", "color", "#E2E8F0"); F.range("Thickness", "thickness", 1, 6, "px"); },
+      spacer: function () { F.range("Height", "height", 8, 120, "px"); },
+      social: function () { E.SOCIAL.forEach(function (s) { F.url(s[1], s[0]); }); F.align(); },
+    })[b.type]();
+    function move(at, dir) { change(function (d) { var x = d.blocks.splice(at, 1)[0]; d.blocks.splice(at + dir, 0, x); }); select(at + dir); }
+  }
+  function fields(b) {
+    var p = ED.panel, set = function (k, v, quiet) { change(function () { b[k] = v; }, quiet); };
+    return {
+      text: function (label, k, ph) { var i = h("input", { value: b[k] || "", placeholder: ph || "", oninput: function () { set(k, i.value, true); } }); p.appendChild(h("label", {}, label, i)); },
+      url: function (label, k) {
+        var i = h("input", { value: b[k] || "", placeholder: "https://…", oninput: function () { var ok = !i.value || E.safeUrl(i.value); hint.hidden = !!ok; if (ok) set(k, i.value.trim(), true); } });
+        var hint = h("span", { class: "err small", hidden: true }, "Use a full link starting with https://, mailto: or tel:");
+        p.appendChild(h("label", {}, label, i, hint));
+      },
+      select: function (label, k, opts) { var s = h("select", { onchange: function () { set(k, s.value); } }, opts.map(function (o) { return h("option", { value: o[0], selected: String(b[k]) === o[0] }, o[1]); })); p.appendChild(h("label", {}, label, s)); },
+      align: function () { this.select("Alignment", "align", [["left", "Left"], ["center", "Center"], ["right", "Right"]]); },
+      check: function (label, k) { p.appendChild(h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!b[k], onchange: function (e) { set(k, e.target.checked); } }), label)); },
+      range: function (label, k, lo, hi, unit) {
+        var out = h("span", { class: "muted" }, b[k] + unit), r = h("input", { type: "range", min: String(lo), max: String(hi), value: String(b[k]), oninput: function () { out.textContent = r.value + unit; set(k, Number(r.value), true); } });
+        p.appendChild(h("label", {}, h("span", { class: "rowlabel" }, label, out), r));
+      },
+      color: function (label, k, dflt) {
+        var c = h("input", { type: "color", value: b[k] || dflt, oninput: function () { set(k, c.value, true); } });
+        p.appendChild(h("label", {}, label, h("div", { class: "colorrow" }, c, b[k] !== undefined && k === "color" ? h("button", { class: "link dark small", type: "button", onclick: function () { set(k, ""); } }, "Use theme color") : null)));
+      },
+      image: function (label, k) {
+        var thumb = b[k] ? h("img", { src: b[k], alt: "", class: "thumb" }) : h("div", { class: "thumb empty" }, "No picture");
+        var file = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif", hidden: true, onchange: function () { upload(file.files[0], function (url) { set(k, url); }); } });
+        var url = h("input", { value: b[k] || "", placeholder: "https://… picture link", oninput: function () { if (!url.value || E.safeImg(url.value)) set(k, url.value.trim(), true); } });
+        p.appendChild(h("div", { class: "imgfield" }, h("span", { class: "flabel" }, label), thumb,
+          h("div", { class: "actions" }, h("button", { class: "btn line", type: "button", onclick: function () { file.click(); } }, "Upload"),
+            h("button", { class: "btn line", type: "button", onclick: function () { library(function (u) { set(k, u); }); } }, "Choose from library")), file,
+          h("label", {}, "Or paste a picture link", url)));
+      },
+      rich: function (k) { p.appendChild(richEditor(b[k] || "", function (html) { set(k, html, true); })); },
+    };
+  }
+  function upload(f, done) {
+    if (!f) return;
+    if (!/^image\/(png|jpeg|gif)$/.test(f.type)) return banner("Use a PNG, JPG or GIF picture.");
+    if (f.size > 5 * 1024 * 1024) return banner("Pictures must be under 5 MB. Try a smaller copy.");
+    if (DEMO) return banner("Demo mode: uploads work once you're signed in. Paste a picture link or use the library.");
+    ED.status.textContent = "Uploading picture…";
+    api("POST", "/email-images", { type: f.type, size: f.size }).then(function (r) {
+      return fetch(r.uploadUrl, { method: "PUT", headers: { "content-type": f.type }, body: f }).then(function (res) { if (!res.ok) throw new Error("Upload failed."); done(r.url); ED.status.textContent = "Picture uploaded"; });
+    }).catch(function (e) { if (ED) ED.status.textContent = e.message; });
+  }
+  function library(done) {
+    var dlg = h("dialog", { class: "dlg lib" }), grid = h("div", { class: "libgrid" }, h("p", { class: "muted", text: "Loading…" }));
+    dlg.append(h("h2", {}, "Picture library"), h("p", { class: "muted small", text: "Pictures uploaded for emails, plus FTI's standard email photos." }), grid,
+      h("div", { class: "actions" }, h("span", { class: "grow" }), h("button", { class: "btn line", onclick: function () { dlg.close(); } }, "Close")));
+    dlg.addEventListener("close", function () { dlg.remove(); });
+    document.body.appendChild(dlg); dlg.showModal();
+    var site = (conf.siteUrl || "https://familytransitionsinc.com") + "/assets/email/";
+    var std = ["photo-home.jpg", "photo-residential.jpg", "photo-residential-sq.jpg", "photo-day-support-sq.jpg", "photo-referrals-sq.jpg", "fti-logo.png"].map(function (f) { return { url: site + f }; });
+    api("GET", "/email-images").then(function (o) {
+      clear(grid); o.images.concat(std).forEach(function (im) {
+        grid.appendChild(h("button", { class: "libitem", type: "button", onclick: function () { done(im.url); dlg.close(); } }, h("img", { src: im.url, alt: "" })));
+      });
+    }).catch(fail(grid));
+  }
+  // Rich text box: bold, italic, underline, links, lists and personalization. Output is cleaned by the shared sanitizer.
+  function richEditor(html, onChange) {
+    var area = h("div", { class: "rich", contenteditable: "true", role: "textbox", "aria-multiline": "true", "aria-label": "Text" });
+    area.innerHTML = E.sanitizeRich(html); // sanitized: only p, br, strong, em, u, a[href], ul, ol, li survive
+    var emit = function () { onChange(E.sanitizeRich(area.innerHTML)); };
+    area.addEventListener("input", emit);
+    area.addEventListener("paste", function (e) { e.preventDefault(); document.execCommand("insertText", false, (e.clipboardData || window.clipboardData).getData("text/plain")); });
+    var cmd = function (c, v) { return function (e) { e.preventDefault(); area.focus(); document.execCommand(c, false, v); emit(); }; };
+    var tb = function (label, title, fn) { return h("button", { type: "button", class: "tbtn", title: title, "aria-label": title, onmousedown: fn }, label); };
+    var tok = h("select", { "aria-label": "Insert personalization", onchange: function () { if (!tok.value) return; area.focus(); document.execCommand("insertText", false, "{" + tok.value + "}"); tok.value = ""; emit(); } },
+      h("option", { value: "" }, "Personalize…"), Object.keys(E.TOKENS).map(function (k) { return h("option", { value: k }, E.TOKENS[k]); }));
+    var bar = h("div", { class: "richbar" }, tb("B", "Bold", cmd("bold")), tb("I", "Italic", cmd("italic")), tb("U", "Underline", cmd("underline")),
+      tb("Link", "Add link", function (e) { e.preventDefault(); var u = prompt("Link address (https://…, mailto: or tel:)", "https://"); if (u && E.safeUrl(u)) { area.focus(); document.execCommand("createLink", false, u); emit(); } else if (u) banner("That link isn't valid. Use https://, mailto: or tel:."); }),
+      tb("• List", "Bulleted list", cmd("insertUnorderedList")), tb("1. List", "Numbered list", cmd("insertOrderedList")), tb("Clear", "Remove formatting", function (e) { e.preventDefault(); area.focus(); document.execCommand("removeFormat"); document.execCommand("unlink"); emit(); }), tok);
+    return h("div", { class: "richwrap" }, bar, area);
+  }
+  function addPanel(p) {
+    p.appendChild(h("p", { class: "muted small", text: ED.sel >= 0 ? "New blocks go below the selected block." : "New blocks go at the end. Click a block in the email first to add below it." }));
+    p.appendChild(h("div", { class: "tiles" }, Object.keys(BLOCK_NAMES).map(function (t) {
+      return h("button", { class: "tile", type: "button", onclick: function () {
+        if (ED.d.blocks.length >= E.MAX_BLOCKS) return banner("An email can have up to " + E.MAX_BLOCKS + " blocks.");
+        var at = ED.sel >= 0 ? ED.sel + 1 : ED.d.blocks.length;
+        change(function (d) { d.blocks.splice(at, 0, newBlock(t)); }, true); select(at);
+      } }, icon(t), h("span", {}, BLOCK_NAMES[t]));
+    })));
+    p.appendChild(h("h3", { class: "edsub" }, "Blocks in this email"));
+    var list = h("ol", { class: "layers" }), drag = -1;
+    ED.d.blocks.forEach(function (b, i) {
+      var sum = b.type === "heading" ? b.text : b.type === "button" ? b.label : b.type === "text" || b.type === "imagetext" ? (b.html || "").replace(/<[^>]+>/g, " ").replace(/&\w+;/g, " ") : "";
+      list.appendChild(h("li", { draggable: "true", class: i === ED.sel ? "on" : "",
+        ondragstart: function (e) { drag = i; e.dataTransfer.effectAllowed = "move"; }, ondragover: function (e) { e.preventDefault(); },
+        ondrop: function (e) { e.preventDefault(); if (drag < 0 || drag === i) return; var from = drag; change(function (d) { var x = d.blocks.splice(from, 1)[0]; d.blocks.splice(i, 0, x); }, true); select(i); } },
+        h("span", { class: "grip", "aria-hidden": "true" }, "⋮⋮"), icon(b.type), h("button", { type: "button", class: "layerbtn", onclick: function () { select(i); } }, h("strong", {}, BLOCK_NAMES[b.type]), h("span", { class: "muted small" }, String(sum).trim().slice(0, 40)))));
+    });
+    if (!ED.d.blocks.length) list.appendChild(h("li", { class: "muted small" }, "No blocks yet."));
+    p.appendChild(list);
+    p.appendChild(h("p", { class: "muted small", text: "Drag to reorder." }));
+  }
+  function stylePanel(p) {
+    var st = ED.d.style, set = function (k, v, quiet) { change(function (d) { d.style[k] = v; }, quiet); };
+    p.appendChild(h("p", { class: "muted small", text: "These apply to the whole email." }));
+    [["bg", "Background"], ["card", "Email body"], ["heading", "Headings"], ["text", "Text"], ["accent", "Buttons and social links"], ["link", "Links"]].forEach(function (x) {
+      var c = h("input", { type: "color", value: st[x[0]], oninput: function () { set(x[0], c.value, true); } });
+      p.appendChild(h("label", {}, x[1], c));
+    });
+    var font = h("select", { onchange: function () { set("font", font.value); } }, [["arial", "Arial"], ["georgia", "Georgia"], ["verdana", "Verdana"], ["trebuchet", "Trebuchet"], ["tahoma", "Tahoma"]].map(function (f) { return h("option", { value: f[0], selected: st.font === f[0] }, f[1]); }));
+    p.appendChild(h("label", {}, "Font", font));
+    var out = h("span", { class: "muted" }, st.size + "px"), size = h("input", { type: "range", min: "13", max: "20", value: String(st.size), oninput: function () { out.textContent = size.value + "px"; set("size", Number(size.value), true); } });
+    p.appendChild(h("label", {}, h("span", { class: "rowlabel" }, "Text size", out), size));
+    p.appendChild(h("button", { class: "btn line", type: "button", onclick: function () { change(function (d) { d.style = Object.assign({}, E.DEFAULT_STYLE); }); } }, "Reset to FTI colors"));
   }
 
   // ---------- team, import, audit ----------
@@ -809,7 +1101,7 @@
     var log = function (kind, text, extra) { var a = Object.assign({ kind: kind, by: "demo", text: text, at: new Date().toISOString() }, extra); D.acts[id].unshift(a); return { activity: a }; };
     var CLOSED = /Not a fit|Enrolled|Approved|Hired/;
     if (base === "/config") return ok({ me: { email: "demo@familytransitionsinc.com", isAdmin: true, groups: ["admin"], pipelines: ["client", "provider", "applicant"] },
-      roles: { admin: { label: "Admin" }, intake: { label: "Intake" }, hr: { label: "HR" } }, pipelines: P, smsReady: true, emailReady: true,
+      roles: { admin: { label: "Admin" }, intake: { label: "Intake" }, hr: { label: "HR" } }, pipelines: P, smsReady: true, emailReady: true, siteUrl: location.origin, imagesReady: false,
       sequences: D.seqs.map(function (s) { return { id: s.id, name: s.name, pipeline: s.pipeline, active: s.active, kind: s.kind }; }),
       templates: { sms: [{ name: "Missed you", text: "Hi {first_name}, this is Family Transitions. We tried to reach you about your request. Call or text us back at (804) 745-5101 when it's a good time." }] } });
     if (base === "/today") return ok({ today: today, waiting: D.leads.filter(function (l) { return l.status === P[l.pipeline][0] && !l.lastContactAt; }),
@@ -877,6 +1169,20 @@
           pages: [qrow("https://familytransitionsinc.com/", 88, 2100, 6.1), qrow("https://familytransitionsinc.com/services/intensive-in-home/", 24, 1300, 9.8), qrow("https://familytransitionsinc.com/become-a-provider/", 15, 700, 10.4), qrow("https://familytransitionsinc.com/services/dd-day-support/", 11, 260, 5.2)],
           devices: [qrow("MOBILE", Math.round(tc * 0.64), Math.round(ti * 0.6), 13.1), qrow("DESKTOP", Math.round(tc * 0.32), Math.round(ti * 0.36), 15.6), qrow("TABLET", Math.round(tc * 0.04), Math.round(ti * 0.04), 14.9)] } } });
     }
+    if (!D.emails) D.emails = [Object.assign(window.FTIEmail.cleanDesign(window.FTIEmail.starters(location.origin)[1].design), { id: "e1", updatedAt: t(2) })];
+    if (base === "/emails" && method === "GET") return ok({ emails: D.emails.map(function (d) { return { id: d.id, name: d.name, subject: d.subject, updatedAt: d.updatedAt, updatedBy: "demo@familytransitionsinc.com", blocks: d.blocks.length }; }),
+      starters: window.FTIEmail.starters(location.origin).map(function (x) { return { id: x.id, label: x.label, description: x.description }; }) });
+    if (base === "/emails" && method === "POST") {
+      var src = body.starter ? window.FTIEmail.starters(location.origin).find(function (x) { return x.id === body.starter; }).design : body.copyOf ? Object.assign({}, D.emails.find(function (x) { return x.id === body.copyOf; })) : body;
+      if (body.copyOf) src.name += " (copy)";
+      var nd2 = Object.assign(window.FTIEmail.cleanDesign(src), { id: "e" + Date.now(), updatedAt: new Date().toISOString() }); D.emails.unshift(nd2); return ok({ email: nd2 });
+    }
+    if (base === "/emails/test") return ok({ sentTo: "demo@familytransitionsinc.com (demo: nothing was sent)" });
+    var em = base.match(/^\/emails\/(\w+)$/);
+    if (em && method === "GET") return ok({ email: D.emails.find(function (x) { return x.id === em[1]; }) });
+    if (em && method === "PUT") { var ei = D.emails.findIndex(function (x) { return x.id === em[1]; }); D.emails[ei] = Object.assign(window.FTIEmail.cleanDesign(body), { id: em[1], updatedAt: new Date().toISOString() }); return ok({ email: D.emails[ei] }); }
+    if (em && method === "DELETE") { D.emails = D.emails.filter(function (x) { return x.id !== em[1]; }); return ok({ ok: true }); }
+    if (base === "/email-images") return method === "GET" ? ok({ images: [] }) : no("Demo mode: uploads work once you're signed in.");
     if (base === "/sequences" && method === "GET") return ok({ sequences: D.seqs });
     if (base === "/sequences" && method === "POST") { if (body.starters) return ok({ sequences: D.seqs }); if (!body.name) return no("Give the sequence a name."); var ns = Object.assign({ id: "s" + Date.now() }, body); ns.steps = ns.steps.map(function (st) { return Object.assign({}, st, { day: Number(st.day) }); }); D.seqs.push(ns); return ok({ sequence: ns }); }
     var sm = base.match(/^\/sequences\/(\w+)$/);

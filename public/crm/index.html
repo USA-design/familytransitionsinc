@@ -6,8 +6,9 @@
 <meta name="robots" content="noindex, nofollow">
 <title>FTI CRM</title>
 <link rel="icon" href="/assets/fti-logo.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/crm/crm.css?v=8">
-<script src="/crm/crm.js?v=9" defer></script>
+<link rel="stylesheet" href="/crm/crm.css?v=10">
+<script src="/crm/email-render.js?v=10" defer></script>
+<script src="/crm/crm.js?v=10" defer></script>
 </head>
 <body>
 <header class="top">
@@ -81,7 +82,12 @@
   </section>
 
   <section id="view-campaigns" class="view" hidden>
-    <div class="bar"><div class="seg" id="campseg"><button class="on" data-c="seqs">Sequences</button><button data-c="once">One-time send</button></div></div>
+    <div class="bar"><div class="seg" id="campseg"><button class="on" data-c="seqs">Sequences</button><button data-c="once">One-time send</button><button data-c="designs">Email designs</button></div></div>
+    <div id="camp-designs" hidden>
+      <div class="bar"><p class="muted small grow">Build branded emails with blocks: logo, text, pictures, buttons, video and more. Use them in one-time sends and sequences.</p>
+        <button id="newemail" class="btn">+ New email</button></div>
+      <div id="designs" class="seqgrid"></div>
+    </div>
     <div id="camp-seqs">
       <div class="bar"><p class="muted small grow">Automatic emails and texts on a schedule. A sequence stops when the person replies, their stage changes, or they opt out.</p>
         <button id="starters" class="btn line">Add starter sequences</button><button id="newseq" class="btn">+ New sequence</button></div>
@@ -95,8 +101,9 @@
         <label>Audience<select id="c-pipe"></select></label>
       </div>
       <fieldset><legend>Only people in these stages</legend><div id="c-statuses" class="checks"></div></fieldset>
+      <label id="c-content-wrap">Content<select id="c-content" class="design-pick"><option value="">Plain message</option></select></label>
       <label id="c-subject-wrap">Subject<input id="c-subject" maxlength="150"></label>
-      <label>Message<textarea id="c-text" rows="7" placeholder="Hi {first_name}, ..."></textarea></label>
+      <label id="c-text-wrap">Message<textarea id="c-text" rows="7" placeholder="Hi {first_name}, ..."></textarea></label>
       <p class="muted small">Use {first_name} to personalize. Texts get "Reply STOP to opt out." added; emails get our address and an unsubscribe link.</p>
       <div class="actions"><span id="c-count" class="muted"></span><span class="grow"></span><button id="c-send" class="btn">Check recipients</button></div>
       <p id="c-result" class="muted"></p>

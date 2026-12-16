@@ -11,4 +11,10 @@
   Cache-Control: no-store
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://*.execute-api.us-east-1.amazonaws.com https://*.execute-api.us-east-2.amazonaws.com https://*.amazoncognito.com https://*.amazonaws.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://*.amazoncognito.com
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https:; frame-src 'self'; connect-src 'self' https://*.execute-api.us-east-1.amazonaws.com https://*.execute-api.us-east-2.amazonaws.com https://*.amazoncognito.com https://*.amazonaws.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://*.amazoncognito.com
+
+# Email editor preview frame: shows email HTML (inline styles) but runs only its own script.
+/email-preview/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src https: data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'
+  Cache-Control: no-store
+  Referrer-Policy: no-referrer

@@ -12,7 +12,7 @@ const bases = new Set(["@aws-sdk/client-dynamodb:DynamoDBClient", "@aws-sdk/lib-
 process.env.TABLE_NAME = "t"; process.env.FILES_BUCKET = "b"; process.env.NOTIFY_EMAIL = "staff@example.org";
 process.env.FROM_EMAIL = "crm@example.org"; process.env.CRM_URL = "https://x/crm/"; process.env.TWILIO_SECRET_ARN = "tw";
 process.env.UNSUB_SECRET_ARN = "un"; process.env.REVIEW_URL_NORTH_CHESTERFIELD = "https://g.page/r/nc"; process.env.AUTO_REPLY_SMS = "on";
-process.env.ADMIN_EMAILS = "glenn@example.org"; process.env.USER_POOL_ID = "pool"; process.env.GOOGLE_SECRET_ARN = "gg"; process.env.AWS_REGION = "us-east-1"; process.env.AWS_ACCESS_KEY_ID = "x"; process.env.AWS_SECRET_ACCESS_KEY = "x";
+process.env.ADMIN_EMAILS = "glenn@example.org"; process.env.EMAIL_IMAGES_BUCKET = "pics"; process.env.SITE_URL = "https://site.example"; process.env.USER_POOL_ID = "pool"; process.env.GOOGLE_SECRET_ARN = "gg"; process.env.AWS_REGION = "us-east-1"; process.env.AWS_ACCESS_KEY_ID = "x"; process.env.AWS_SECRET_ACCESS_KEY = "x";
 
 const db = new Map(); const emails = []; const texts = []; const cognitoCalls = [];
 const key = (i) => `${i.pk}|${i.sk}`;
@@ -258,5 +258,44 @@ await ok("website tab: not connected → setup state; connected → Search Conso
   assert.ok(gscCalls.some((u) => u.includes("properties/368599167:runReport")));
   assert.equal(typeof w.leads.google, "number"); assert.equal(typeof w.leads.byLanding, "object");
   const n = gscCalls.length; await staff("GET /website", { qs: { days: "28" } }); assert.equal(gscCalls.length, n); // cached
+});
+await ok("email designs: starters, save/clean, test send, campaign + sequence send real HTML with unsubscribe", async () => {
+  const fs = await import("node:fs");
+  assert.equal(fs.readFileSync(new URL("../src/email-render.cjs", import.meta.url), "utf8"), fs.readFileSync(new URL("../../public/crm/email-render.js", import.meta.url), "utf8"), "public/crm/email-render.js must be a copy of crm/src/email-render.cjs");
+  const R = (await import("../src/email-render.cjs")).default;
+  assert.equal(R.sanitizeRich('<div onclick="x">Hi <b>A</b><script>bad()</script><a href="javascript:1">j</a><a href="https://ok.org">ok</a></div>'), '<p>Hi <strong>A</strong>j<a href="https://ok.org">ok</a></p>');
+  const list = J(await staff("GET /emails")); assert.ok(list.starters.some((x) => x.id === "provider"));
+  assert.equal((await staff("GET /emails", { as: "intake@example.org", groups: ["intake"] })).statusCode, 403);
+  const made = J(await staff("POST /emails", { body: { starter: "provider" } })).email;
+  assert.ok(made.id && made.blocks[0].src.startsWith("https://site.example/assets/email/"));
+  const evil = J(await staff("PUT /emails/{id}", { id: made.id, body: { ...made, name: "Recruit", blocks: [...made.blocks,
+    { type: "button", label: "<b>Go</b>", href: "javascript:alert(1)" }, { type: "image", src: "http://insecure/x.png" }, { type: "nope" }] } })).email;
+  assert.equal(evil.blocks.at(-1).src, ""); assert.equal(evil.blocks.at(-2).href, ""); assert.equal(evil.blocks.length, made.blocks.length + 2);
+  const tn = emails.length;
+  J(await staff("POST /emails/test", { body: { design: evil } }));
+  const t = emails[tn]; assert.match(t.Content.Simple.Subject.Data, /^\[Test\] Open your home/);
+  assert.match(t.Content.Simple.Body.Html.Data, /Hi Sample,/); assert.ok(!/javascript:|<b>Go/.test(t.Content.Simple.Body.Html.Data));
+  // campaign with a design goes only to opted-in people and carries their own unsubscribe link
+  J(await post("provider", { first_name: "Dana", last_name: "Lee", email: "dana@example.org", phone: "8045550111", contact_ok: "on", marketing_ok: "on", _elapsed: 9000 }));
+  const before = emails.length;
+  const c = J(await staff("POST /campaigns", { body: { channel: "email", pipeline: "provider", emailId: made.id } }));
+  assert.ok(c.sent >= 1, JSON.stringify(c));
+  const sent = emails.slice(before).find((m) => m.Destination.ToAddresses[0] === "dana@example.org");
+  assert.ok(sent, "campaign email to the opted-in lead");
+  const html = sent.Content.Simple.Body.Html.Data; assert.match(html, /Hi Dana,/); assert.match(html, /unsubscribe\?id=/); assert.match(sent.Content.Simple.Body.Text.Data, /Unsubscribe: https:/);
+  // pictures: signed upload link for images only
+  const up = J(await staff("POST /email-images", { body: { type: "image/png", size: 2000 } }));
+  assert.match(up.url, /^https:\/\/pics\.s3\.us-east-1\.amazonaws\.com\/email\//); assert.match(up.uploadUrl, /X-Amz-Signature/);
+  assert.equal((await staff("POST /email-images", { body: { type: "text/html", size: 20 } })).statusCode, 400);
+  // a sequence step can use the design; deleting a design in use is blocked
+  const seq = J(await staff("POST /sequences", { body: { name: "Design drip", pipeline: "provider", kind: "follow-up", active: true, steps: [{ day: 0, channel: "email", subject: "", text: "", emailId: made.id }] } })).sequence;
+  assert.equal(seq.steps[0].emailId, made.id);
+  assert.equal((await staff("DELETE /emails/{id}", { id: made.id })).statusCode, 400);
+  const { runDue } = await import("../src/sequences.mjs");
+  const dana = J(await staff("GET /leads", { qs: { pipeline: "provider" } })).leads.find((l) => l.email === "dana@example.org");
+  const n2 = emails.length; J(await staff("POST /leads/{id}/sequence", { id: dana.id, body: { seqId: seq.id } })); await runDue("api.example");
+  const drip = emails.slice(n2).find((m) => m.Destination.ToAddresses[0] === "dana@example.org" && m.Content.Simple.Body.Html);
+  assert.ok(drip && drip.Content.Simple.Body.Html.Data.includes("Open your home"), "sequence sent the design");
+  assert.ok(!/Unsubscribe/.test(drip.Content.Simple.Body.Html.Data), "follow-up sequences have no unsubscribe link");
 });
 console.log(`\n${pass} test groups passed`);

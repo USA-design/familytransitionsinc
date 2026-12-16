@@ -3,6 +3,7 @@
 import { GetCommand, PutCommand, QueryCommand, DeleteCommand } from "@aws-sdk/lib-dynamodb";
 import { ddb, TABLE, now, newId, getLead, addActivity, sendEmail, sendSms, isOptedOut, fillTemplate, unsubscribeLink, updateLead } from "./lib.mjs";
 import { PIPELINES } from "./forms.mjs";
+import { getEmail, renderFor } from "./emails.mjs";
 
 export const ORG_FOOTER = "Family Transitions, Inc. · 620 Moorefield Park Dr, Suite 218, North Chesterfield, VA 23236 · (804) 745-5101";
 const DAY = 864e5;
@@ -23,7 +24,8 @@ export function cleanSequence(b, existing = {}) {
     channel: s.channel === "sms" ? "sms" : "email",
     subject: String(s.subject || "").slice(0, 150),
     text: String(s.text || "").slice(0, s.channel === "sms" ? 480 : 8000),
-  })).filter((s) => s.text.trim() && (s.channel === "sms" || s.subject.trim())).sort((a, b) => a.day - b.day);
+    ...(s.channel !== "sms" && s.emailId ? { emailId: String(s.emailId).slice(0, 40) } : {}),
+  })).filter((s) => s.emailId || (s.text.trim() && (s.channel === "sms" || s.subject.trim()))).sort((a, b) => a.day - b.day);
   if (!String(b.name || "").trim()) throw Object.assign(new Error("Give the sequence a name."), { status: 400 });
   if (!steps.length) throw Object.assign(new Error("Add at least one step with a message."), { status: 400 });
   return {
@@ -82,7 +84,7 @@ export async function autoEnroll(lead) {
 export async function runDue(domain) {
   const r = await ddb.send(new QueryCommand({ TableName: TABLE, IndexName: "gsi1", KeyConditionExpression: "gsi1pk = :d AND gsi1sk <= :n",
     ExpressionAttributeValues: { ":d": "DUE", ":n": now() + "~" }, Limit: 200 }));
-  const seqCache = {}; let sent = 0;
+  const seqCache = {}, designs = {}; let sent = 0;
   for (const raw of r.Items) {
     const { pk, sk, gsi1pk, gsi1sk, ...e } = raw;
     const seq = seqCache[e.seqId] ??= await getSequence(e.seqId);
@@ -103,6 +105,13 @@ export async function runDue(domain) {
           const body = fillTemplate(step.text, lead) + " Reply STOP to opt out.";
           await addActivity(lead.id, "sequence", "automation", body, { sid: await sendSms(lead.phone, body), seqId: seq.id });
           await updateLead(lead.id, { lastSmsAt: now(), lastSmsText: body.slice(0, 160), lastSmsDir: "out" }); sent++;
+        } else if (step.channel === "email" && lead.email && step.emailId) {
+          const design = designs[step.emailId] ??= await getEmail(step.emailId);
+          if (!design) throw new Error("its email design was deleted");
+          const unsubUrl = seq.kind === "marketing" ? await unsubscribeLink(lead.id, domain) : "";
+          const m = renderFor(design, lead, { kind: seq.kind, unsubUrl, subject: step.subject.trim() ? fillTemplate(step.subject, lead) : "" });
+          await addActivity(lead.id, "sequence", "automation", `${m.subject}\n\n[Email design: ${design.name}]`, { mid: await sendEmail({ to: lead.email, subject: m.subject, text: m.text, html: m.html }), seqId: seq.id });
+          sent++;
         } else if (step.channel === "email" && lead.email) {
           let body = `${fillTemplate(step.text, lead)}\n\n--\n${ORG_FOOTER}`;
           if (seq.kind === "marketing") body += `\nTo stop these emails: ${await unsubscribeLink(lead.id, domain)}`;

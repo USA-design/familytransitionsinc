@@ -13,6 +13,7 @@ import {
 } from "./lib.mjs";
 import { who, canPipeline, mustAdmin, ROLES } from "./auth.mjs";
 import { googleKey, searchReport, analyticsReport } from "./google.mjs";
+import { listEmails, getEmail, saveEmail, deleteEmail, starterDesign, starterList, renderFor, imageUpload, listImages, siteUrl } from "./emails.mjs";
 import { listSequences, getSequence, cleanSequence, saveSequence, deleteSequence, listEnrollments, enroll, stopEnrollment, ORG_FOOTER, STARTERS } from "./sequences.mjs";
 
 const s3 = new S3Client({});
@@ -52,7 +53,7 @@ const routes = {
     me: { email: u.email, groups: u.groups, isAdmin: u.isAdmin, pipelines: u.pipelines }, roles: ROLES,
     pipelines: Object.fromEntries(u.pipelines.map((p) => [p, PIPELINES[p]])), templates: TEMPLATES,
     sequences: (await listSequences()).filter((s) => u.pipelines.includes(s.pipeline)).map(({ id, name, pipeline, active, kind }) => ({ id, name, pipeline, active, kind })),
-    smsReady: !!(await twilio().catch(() => null)), emailReady: !!process.env.FROM_EMAIL,
+    smsReady: !!(await twilio().catch(() => null)), emailReady: !!process.env.FROM_EMAIL, siteUrl: siteUrl(), imagesReady: !!process.env.EMAIL_IMAGES_BUCKET,
     reviewLinks: { "north-chesterfield": !!process.env.REVIEW_URL_NORTH_CHESTERFIELD, petersburg: !!process.env.REVIEW_URL_PETERSBURG },
   }),
 
@@ -295,13 +296,19 @@ const routes = {
     if (b.dryRun) return { recipients: list.length };
     if (list.length > 500) throw bad("More than 500 recipients. Narrow the audience.");
     const subject = String(b.subject || "").slice(0, 150), text = String(b.text || "").slice(0, channel === "sms" ? 480 : 10000);
-    if (!text || (channel === "email" && !subject)) throw bad("Write a message first.");
+    const design = channel === "email" && b.emailId ? await getEmail(b.emailId) : null;
+    if (channel === "email" && b.emailId && !design) throw bad("That email design was deleted.");
+    if (design && !(subject || design.subject).trim()) throw bad("Give the email a subject line.");
+    if (!design && (!text || (channel === "email" && !subject))) throw bad("Write a message first.");
     const campaignId = newId(); let sent = 0; const failed = [];
     for (const l of list) {
       try {
         if (channel === "sms") {
           const body = fillTemplate(text, l) + " Reply STOP to opt out.";
           await addActivity(l.id, "campaign", u.email, body, { campaignId, sid: await sendSms(l.phone, body) });
+        } else if (design) {
+          const m = renderFor(design, l, { kind: "marketing", unsubUrl: await unsubscribeLink(l.id, e.requestContext?.domainName), subject: subject ? fillTemplate(subject, l) : "" });
+          await addActivity(l.id, "campaign", u.email, `${m.subject}\n\n[Email design: ${design.name}]`, { campaignId, mid: await sendEmail({ to: l.email, subject: m.subject, text: m.text, html: m.html }) });
         } else {
           const body = `${fillTemplate(text, l)}\n\n--\n${ORG_FOOTER}\nTo stop these emails: ${await unsubscribeLink(l.id, e.requestContext?.domainName)}`;
           await addActivity(l.id, "campaign", u.email, `${subject}\n\n${body}`, { campaignId, mid: await sendEmail({ to: l.email, subject: fillTemplate(subject, l), text: body }) });
@@ -309,9 +316,50 @@ const routes = {
         sent++;
       } catch (err) { failed.push({ id: l.id, error: err.message }); }
     }
-    await audit(u.email, "campaign", null, `${channel}:${pipeline}:${sent}`);
+    await audit(u.email, "campaign", null, `${channel}:${pipeline}:${sent}${design ? ":" + design.id : ""}`);
     return { campaignId, sent, failed };
   },
+
+  // ---------- email designs (admin) ----------
+  "GET /emails": async (e, u) => { mustAdmin(u); return { emails: (await listEmails()).map(({ id, name, subject, updatedAt, updatedBy, blocks }) => ({ id, name, subject, updatedAt, updatedBy, blocks: blocks.length })), starters: starterList() }; },
+  "GET /emails/{id}": async (e, u, id) => { mustAdmin(u); const d = await getEmail(id); if (!d) throw bad("Email design not found.", 404); return { email: d }; },
+  "POST /emails": async (e, u) => {
+    mustAdmin(u);
+    const b = parseBody(e) || {};
+    let src = b;
+    if (b.starter) { src = starterDesign(b.starter); if (!src) throw bad("Unknown template."); }
+    if (b.copyOf) { const o = await getEmail(b.copyOf); if (!o) throw bad("Email design not found.", 404); src = { ...o, name: `${o.name} (copy)` }; }
+    const d = await saveEmail(src, null, u.email);
+    await audit(u.email, "email_create", null, d.id);
+    return { email: d };
+  },
+  "PUT /emails/{id}": async (e, u, id) => {
+    mustAdmin(u);
+    const existing = await getEmail(id);
+    if (!existing) throw bad("Email design not found.", 404);
+    const d = await saveEmail(parseBody(e) || {}, existing, u.email);
+    await audit(u.email, "email_update", null, id);
+    return { email: d };
+  },
+  "DELETE /emails/{id}": async (e, u, id) => {
+    mustAdmin(u);
+    const used = (await listSequences()).filter((s) => s.steps.some((st) => st.emailId === id));
+    if (used.length) throw bad(`This design is used by the sequence${used.length > 1 ? "s" : ""} ${used.map((s) => `"${s.name}"`).join(", ")}. Change those steps first.`);
+    await deleteEmail(id); await audit(u.email, "email_delete", null, id);
+    return { ok: true };
+  },
+  // Sends the design (saved or not) to the signed-in staff member, filled in with sample values.
+  "POST /emails/test": async (e, u) => {
+    mustAdmin(u);
+    const b = parseBody(e) || {};
+    const sample = { name: "Sample Person", contactName: "", location: "north-chesterfield", id: "test" };
+    const m = renderFor(b.design || {}, sample, { kind: b.kind === "follow-up" ? "follow-up" : "marketing", unsubUrl: "https://example.org/unsubscribe-preview" });
+    await sendEmail({ to: u.email, subject: `[Test] ${m.subject}`, text: m.text, html: m.html });
+    await audit(u.email, "email_test");
+    return { sentTo: u.email };
+  },
+  "POST /email-images": async (e, u) => { mustAdmin(u); const b = parseBody(e) || {}; return imageUpload(String(b.type || ""), Number(b.size)); },
+  "GET /email-images": async (e, u) => { mustAdmin(u); return { images: await listImages() }; },
 
   "GET /sequences": async (e, u) => { mustAdmin(u); return { sequences: await listSequences() }; },
   "POST /sequences": async (e, u) => {

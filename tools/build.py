@@ -1012,7 +1012,7 @@ def build_privacy():
 
 def all_pages():
     pages = (str(p.parent.relative_to(PUB)).replace(".", "") for p in PUB.rglob("index.html"))
-    return sorted(p for p in pages if not p.startswith(("crm", "newdesign")))
+    return sorted(p for p in pages if not p.startswith(("crm", "newdesign", "email-preview")))
 
 
 QUIZ_WHO = [("child", "My child or teen (ages 5 to 17)"), ("ya", "A young adult (ages 18 to 21)"), ("adult", "An adult (22 or older)"),

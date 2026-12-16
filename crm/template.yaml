@@ -76,6 +76,8 @@ Globals:
         GOOGLE_SECRET_ARN: !Ref GoogleSecret
         GSC_SITE: !Ref SearchConsoleSite
         GA4_PROPERTY: !Ref Ga4PropertyId
+        SITE_URL: !Select [0, !Ref SiteOrigins]
+        EMAIL_IMAGES_BUCKET: !Ref EmailImagesBucket
 
 Resources:
   # ---------- data ----------
@@ -134,6 +136,32 @@ Resources:
             Action: "s3:*"
             Resource: [!GetAtt FilesBucket.Arn, !Sub "${FilesBucket.Arn}/*"]
             Condition: { Bool: { aws:SecureTransport: "false" } }
+
+  # Pictures used in marketing emails. Public on purpose (email apps must load them), so only pictures go
+  # here, never anything about a person. Uploads come only from admins through short-lived signed links.
+  EmailImagesBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, IgnorePublicAcls: true, BlockPublicPolicy: false, RestrictPublicBuckets: false }
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      CorsConfiguration:
+        CorsRules: [{ AllowedMethods: [PUT, GET], AllowedOrigins: !Ref SiteOrigins, AllowedHeaders: [content-type], MaxAge: 600 }]
+
+  EmailImagesBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref EmailImagesBucket
+      PolicyDocument:
+        Statement:
+          - Sid: PublicReadEmailPictures
+            Effect: Allow
+            Principal: "*"
+            Action: s3:GetObject
+            Resource: !Sub "${EmailImagesBucket.Arn}/email/*"
 
   # ---------- secrets ----------
   TwilioSecret:
@@ -302,6 +330,7 @@ Resources:
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref Table }
         - S3ReadPolicy: { BucketName: !Ref FilesBucket }
+        - S3CrudPolicy: { BucketName: !Ref EmailImagesBucket }
         - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref TwilioSecret }
         - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref UnsubSecret }
         - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref GoogleSecret }
@@ -341,6 +370,14 @@ Resources:
         TeamPatch: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: PATCH, Path: "/team/{id}" } }
         Audit: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/audit" } }
         Website: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/website" } }
+        Emails: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/emails" } }
+        EmailNew: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: POST, Path: "/emails" } }
+        EmailGet: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/emails/{id}" } }
+        EmailPut: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: PUT, Path: "/emails/{id}" } }
+        EmailDel: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: DELETE, Path: "/emails/{id}" } }
+        EmailTest: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: POST, Path: "/emails/test" } }
+        EmailImgs: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/email-images" } }
+        EmailImgNew: { Type: HttpApi, Properties: { ApiId: !Ref HttpApi, Method: POST, Path: "/email-images" } }
 
   SchedulerLogs:
     Type: AWS::Logs::LogGroup
@@ -371,6 +408,8 @@ Resources:
           Properties: { ScheduleExpression: "cron(0 8 ? * MON-FRI *)", ScheduleExpressionTimezone: America/New_York, Input: '{"job":"digest"}' }
 
 Outputs:
+  EmailImagesBucket:
+    Value: !Ref EmailImagesBucket
   ApiUrl:
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
   Region:

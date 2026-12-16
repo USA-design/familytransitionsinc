@@ -151,11 +151,15 @@ export function twilioSignatureOk(authToken, url, params, signature) {
 }
 
 // Fill {first_name}, {name}, {review_link} etc. in staff templates.
+export function leadVars(lead) {
+  return {
+    first_name: (lead.contactName || lead.name || "").split(" ")[0], name: lead.contactName || lead.name || "", phone: "(804) 745-5101",
+    review_link: (lead.location === "petersburg" ? process.env.REVIEW_URL_PETERSBURG : process.env.REVIEW_URL_NORTH_CHESTERFIELD) || "",
+  };
+}
 export function fillTemplate(text, lead) {
-  const first = (lead.contactName || lead.name || "").split(" ")[0];
-  const reviewLink = lead.location === "petersburg" ? process.env.REVIEW_URL_PETERSBURG : process.env.REVIEW_URL_NORTH_CHESTERFIELD;
-  return String(text).replace(/\{first_name\}/g, first).replace(/\{name\}/g, lead.contactName || lead.name || "")
-    .replace(/\{review_link\}/g, reviewLink || "").replace(/\{phone\}/g, "(804) 745-5101");
+  const v = leadVars(lead);
+  return String(text).replace(/\{(first_name|name|phone|review_link)\}/g, (_, k) => v[k]);
 }
 
 // ---------- email unsubscribe links (signed so they can't be forged) ----------
